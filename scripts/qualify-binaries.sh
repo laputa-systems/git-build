@@ -142,12 +142,12 @@ if [ "$kind" = "elf" ]; then
         echo "$headers" | grep -q "GNU_RELRO" || fail "$bin has no GNU_RELRO"
         note "$name: non-executable stack, no W+X, GNU_RELRO present"
     done
-    if [ "$elf_arch" = "$host_arch" ]; then
+    if [ "$(uname -s)" = Linux ] && [ "$elf_arch" = "$host_arch" ]; then
         "$git" --version >/dev/null || fail "$git --version failed to execute"
         "$bin_dir/scalar" version >/dev/null || fail "$bin_dir/scalar version failed to execute"
         note "git: executes ($("$git" --version))"
     else
-        note "git: skipping exec smoke (binary $elf_arch, host $host_arch)"
+        note "git: skipping exec smoke (binary Linux $elf_arch, host $(uname -s) $host_arch)"
     fi
 else
     command -v otool >/dev/null || fail "otool is required to qualify macOS binaries"

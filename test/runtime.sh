@@ -193,6 +193,13 @@ git commit-graph write --reachable --changed-paths
 git multi-pack-index write --bitmap
 test -z "$(git status --short)"
 
+printf '%s\n' dirty > hello.txt
+git worktree add -q --cow --detach "$test_home/shared" HEAD
+test "$(cat "$test_home/shared/hello.txt")" = hello
+test "$(cat hello.txt)" = dirty
+git worktree remove "$test_home/shared"
+git restore hello.txt
+
 upstream="$test_home/upstream.git"
 git init --bare -q --template= "$upstream"
 git clone -q --template= "$upstream" "$test_home/clone-a"

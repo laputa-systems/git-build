@@ -1,8 +1,29 @@
 # syntax=docker/dockerfile:1.18@sha256:dabfc0969b935b2080555ace70ee69a5261af8a8f1b4df97b9e7fbcf6722eddf
 
+FROM scratch AS rustup-arm64
+ADD --checksum=sha256:956deacdc27ab82ae7ac821d5d3e9e95e4795d476d17efe99743bb8531ca1031 \
+    https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-musl/rustup-init /rustup-init
+
+FROM scratch AS rustup-amd64
+ADD --checksum=sha256:1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc \
+    https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-musl/rustup-init /rustup-init
+
+FROM rustup-${TARGETARCH} AS rustup
+
 FROM ghcr.io/joshuarli/musl-toolchain@sha256:8a372c6a873b7613987fecc1102f68fb16f4fc4e607432adad924dc1506eae54 AS build
 
 RUN apk add --no-cache linux-headers=7.0.0-r1
+
+ARG RUST_CHANNEL
+ARG RUST_TARGET
+ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup
+ENV PATH=/opt/cargo/bin:$PATH
+RUN --mount=from=rustup,source=/rustup-init,target=/tmp/bootstrap \
+    set -eu; \
+    install -m 755 /tmp/bootstrap /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_CHANNEL" \
+        --target aarch64-unknown-linux-musl,x86_64-unknown-linux-musl; \
+    rm /tmp/rustup-init
 
 WORKDIR /src
 
@@ -36,32 +57,32 @@ WORKDIR /src/git-${GIT_VERSION}
 
 COPY --from=git-patches /owned-help.patch /tmp/owned-help.patch
 COPY --from=git-patches /runtime-prefix-realpath.patch /tmp/runtime-prefix-realpath.patch
-RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch
+COPY --from=git-patches /worktree-cow.patch /tmp/worktree-cow.patch
+RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch /tmp/worktree-cow.patch
 
 # musl does not expose REG_STARTEND; use Git's compatibility regex. The
 # builder's default clang config links its bundled libc.a; compile and link
 # against the image's /usr/lib/libc.a instead and record the linker trace for
 # the release workflow's static check.
 RUN set -eux; \
-    cc="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=none"; \
+    cc="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind"; \
     mkdir /trace; \
     make -j"$(getconf _NPROCESSORS_ONLN)" \
         CC="$cc" \
         AR="$AR" \
         RANLIB="$RANLIB" \
         STRIP=llvm-strip \
+        RUST_TARGETS="$RUST_TARGET" \
         CFLAGS="-O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong -I/opt/zlib/include" \
-        LDFLAGS="-static-pie -flto -Wl,--gc-sections -Wl,--trace -L/opt/zlib/lib" \
+        LDFLAGS="-static-pie -flto -Wl,--gc-sections -Wl,--trace -L/opt/zlib/lib -L/opt/llvm-musl/lib" \
         NO_CURL=YesPlease \
         NO_EXPAT=YesPlease \
         NO_GETTEXT=YesPlease \
         NO_GITWEB=YesPlease \
-        NO_ICONV=YesPlease \
         NO_OPENSSL=YesPlease \
         NO_PERL=YesPlease \
         NO_PYTHON=YesPlease \
         NO_REGEX=NeedsStartEnd \
-        NO_RUST=YesPlease \
         NO_TCLTK=YesPlease \
         RUNTIME_PREFIX=YesPlease \
         prefix=/usr \

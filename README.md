@@ -11,7 +11,19 @@ the prefix can live under any directory name and every consumer resolves
 `--exec-path`, templates, and helpers relative to it.
 
 HTTPS remotes are unsupported and fail with `Unable to find remote helper`.
-Perl, Python, gettext, Expat, cURL, Gitweb, and Rust are omitted.
+Perl, Python, gettext, Expat, cURL, and Gitweb are omitted. Git's Rust static
+library builds with the channel pinned in `rust-toolchain.toml`. The macOS
+build uses rustup and system Clang. The Linux builder installs the pinned
+channel with Cargo and both musl targets.
+
+`git worktree add --cow <path> [<commit-ish>]` shares verified tracked file
+data with an existing checkout on APFS or reflink-enabled XFS. Choose a
+destination that does not exist. Git checks out files normally when they
+cannot be shared, including on other filesystems.
+Set `git config --global worktree.cow true` to use CoW by default. Pass
+`--no-cow` to use the ordinary checkout for one worktree.
+Verified clones retain the donor's modification time. A new native CoW
+checkout uses Git's compressed index format unless an index version is set.
 
 ## Install
 

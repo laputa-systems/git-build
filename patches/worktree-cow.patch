@@ -1,0 +1,1291 @@
+diff --git a/Documentation/config/worktree.adoc b/Documentation/config/worktree.adoc
+index 0930183..d1d3bba 100644
+--- a/Documentation/config/worktree.adoc
++++ b/Documentation/config/worktree.adoc
+@@ -1,3 +1,7 @@
++`worktree.cow`::
++	Enable `git worktree add --cow` by default. Defaults to false.
++	Use `git worktree add --no-cow` for one ordinary checkout.
++
+ `worktree.guessRemote`::
+ 	If no branch is specified and neither `-b` nor `-B` nor
+ 	`--detach` is used, then `git worktree add` defaults to
+diff --git a/Documentation/git-worktree.adoc b/Documentation/git-worktree.adoc
+index 32787ea..a81c8a9 100644
+--- a/Documentation/git-worktree.adoc
++++ b/Documentation/git-worktree.adoc
+@@ -9,7 +9,7 @@ git-worktree - Manage multiple working trees
+ SYNOPSIS
+ --------
+ [synopsis]
+-git worktree add [-f] [--detach] [--checkout] [--lock [--reason <string>]]
++git worktree add [-f] [--detach] [--checkout] [--cow] [--lock [--reason <string>]]
+ 		 [--orphan] [(-b | -B) <new-branch>] <path> [<commit-ish>]
+ git worktree list [-v | --porcelain [-z]]
+ git worktree lock [--reason <string>] <worktree>
+@@ -206,6 +206,13 @@ To remove a locked worktree, specify `--force` twice.
+ 	With `add`, detach `HEAD` in the new worktree. See "DETACHED HEAD"
+ 	in linkgit:git-checkout[1].
+ 
++`--cow`::
++`--no-cow`::
++	Share verified tracked file data with an existing checkout on APFS
++	or reflink-enabled XFS. The destination must not exist. Git writes
++	files normally if it cannot share them. Defaults to the value of
++	`worktree.cow`.
++
+ `--checkout`::
+ `--no-checkout`::
+ 	By default, `add` checks out _<commit-ish>_, however, `--no-checkout` can
+diff --git a/Makefile b/Makefile
+index 9e0806d..978196d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1374,6 +1374,7 @@ LIB_OBJS += versioncmp.o
+ LIB_OBJS += walker.o
+ LIB_OBJS += wildmatch.o
+ LIB_OBJS += worktree.o
++LIB_OBJS += worktree-cow.o
+ LIB_OBJS += wrapper.o
+ LIB_OBJS += write-or-die.o
+ LIB_OBJS += ws.o
+@@ -1576,6 +1577,7 @@ RUST_SOURCES += src/hash.rs
+ RUST_SOURCES += src/lib.rs
+ RUST_SOURCES += src/loose.rs
+ RUST_SOURCES += src/varint.rs
++RUST_SOURCES += src/worktree_cow.rs
+ 
+ GIT-VERSION-FILE: FORCE
+ 	@OLD=$$(cat $@ 2>/dev/null || :) && \
+diff --git a/builtin/reset.c b/builtin/reset.c
+index 78e69bd..e6a996b 100644
+--- a/builtin/reset.c
++++ b/builtin/reset.c
+@@ -59,7 +59,8 @@ static inline int is_merge(void)
+ 	return !access(git_path_merge_head(the_repository), F_OK);
+ }
+ 
+-static int reset_index(const char *ref, const struct object_id *oid, int reset_type, int quiet)
++static int reset_index(const char *ref, const struct object_id *oid, int reset_type,
++		       int quiet, int worktree_cow)
+ {
+ 	int i, nr = 0;
+ 	struct tree_desc desc[2];
+@@ -97,6 +98,9 @@ static int reset_index(const char *ref, const struct object_id *oid, int reset_t
+ 	}
+ 
+ 	repo_read_index_unmerged(the_repository);
++	if (worktree_cow && reset_type == HARD &&
++	    !the_repository->index->cache_nr)
++		opts.worktree_cow_commit = oid;
+ 
+ 	if (reset_type == KEEP) {
+ 		struct object_id head_oid;
+@@ -339,7 +343,7 @@ int cmd_reset(int argc,
+ 	      struct repository *repo UNUSED)
+ {
+ 	int reset_type = NONE, update_ref_status = 0, quiet = 0;
+-	int no_refresh = 0;
++	int no_refresh = 0, worktree_cow = 0;
+ 	int patch_mode = 0, pathspec_file_nul = 0, unborn;
+ 	const char *rev;
+ 	char *pathspec_from_file = NULL;
+@@ -349,6 +353,7 @@ int cmd_reset(int argc,
+ 	struct interactive_options interactive_opts = INTERACTIVE_OPTIONS_INIT;
+ 	const struct option options[] = {
+ 		OPT__QUIET(&quiet, N_("be quiet, only report errors")),
++		OPT_HIDDEN_BOOL(0, "worktree-cow", &worktree_cow, ""),
+ 		OPT_BOOL(0, "no-refresh", &no_refresh,
+ 				N_("skip refreshing the index after reset")),
+ 		OPT_SET_INT_F(0, "mixed", &reset_type,
+@@ -519,9 +524,9 @@ int cmd_reset(int argc,
+ 			if (ref && !starts_with(ref, "refs/"))
+ 				FREE_AND_NULL(ref);
+ 
+-			err = reset_index(ref, &oid, reset_type, quiet);
++			err = reset_index(ref, &oid, reset_type, quiet, worktree_cow);
+ 			if (reset_type == KEEP && !err)
+-				err = reset_index(ref, &oid, MIXED, quiet);
++				err = reset_index(ref, &oid, MIXED, quiet, 0);
+ 			if (err)
+ 				die(_("Could not reset index file to revision '%s'."), rev);
+ 			free(ref);
+diff --git a/builtin/worktree.c b/builtin/worktree.c
+index 77ecd0f..2279ad4 100644
+--- a/builtin/worktree.c
++++ b/builtin/worktree.c
+@@ -29,7 +29,7 @@
+ #include "quote.h"
+ 
+ #define BUILTIN_WORKTREE_ADD_USAGE \
+-	N_("git worktree add [-f] [--detach] [--checkout] [--lock [--reason <string>]]\n" \
++	N_("git worktree add [-f] [--detach] [--checkout] [--cow] [--lock [--reason <string>]]\n" \
+ 	   "                 [--orphan] [(-b | -B) <new-branch>] <path> [<commit-ish>]")
+ 
+ #define BUILTIN_WORKTREE_LIST_USAGE \
+@@ -121,6 +121,7 @@ struct add_opts {
+ 	int detach;
+ 	int quiet;
+ 	int checkout;
++	int cow;
+ 	int orphan;
+ 	int relative_paths;
+ 	const char *keep_locked;
+@@ -130,6 +131,7 @@ static int show_only;
+ static int verbose;
+ static int guess_remote;
+ static int use_relative_paths;
++static int use_cow;
+ static timestamp_t expire;
+ 
+ static int git_worktree_config(const char *var, const char *value,
+@@ -138,6 +140,9 @@ static int git_worktree_config(const char *var, const char *value,
+ 	if (!strcmp(var, "worktree.guessremote")) {
+ 		guess_remote = git_config_bool(var, value);
+ 		return 0;
++	} else if (!strcmp(var, "worktree.cow")) {
++		use_cow = git_config_bool(var, value);
++		return 0;
+ 	} else if (!strcmp(var, "worktree.userelativepaths")) {
+ 		use_relative_paths = git_config_bool(var, value);
+ 		return 0;
+@@ -400,6 +405,11 @@ static int checkout_worktree(const struct add_opts *opts,
+ 	struct child_process cp = CHILD_PROCESS_INIT;
+ 	cp.git_cmd = 1;
+ 	strvec_pushl(&cp.args, "reset", "--hard", "--no-recurse-submodules", NULL);
++	if (opts->cow && !opts->orphan &&
++	    !getenv(GIT_DIR_ENVIRONMENT) && !getenv(GIT_WORK_TREE_ENVIRONMENT) &&
++	    !getenv(INDEX_ENVIRONMENT) && !getenv(DB_ENVIRONMENT) &&
++	    !getenv(GIT_COMMON_DIR_ENVIRONMENT))
++		strvec_push(&cp.args, "--worktree-cow");
+ 	if (opts->quiet)
+ 		strvec_push(&cp.args, "--quiet");
+ 	strvec_pushv(&cp.env, child_env->v);
+@@ -529,6 +539,11 @@ static int add_worktree(const char *path, const char *refname,
+ 	else
+ 		write_file(sb.buf, _("initializing"));
+ 
++	if (opts->cow &&
++	    (safe_create_leading_directories_const(the_repository, path) ||
++	     mkdir(path, 0777)))
++		die_errno(_("could not create new CoW worktree destination '%s'"), path);
++
+ 	strbuf_addf(&sb_git, "%s/.git", path);
+ 	if (safe_create_leading_directories_const(the_repository, sb_git.buf))
+ 		die_errno(_("could not create leading directories of '%s'"),
+@@ -843,6 +858,7 @@ static int add(int ac, const char **av, const char *prefix,
+ 		OPT_BOOL(0, "orphan", &opts.orphan, N_("create unborn branch")),
+ 		OPT_BOOL('d', "detach", &opts.detach, N_("detach HEAD at named commit")),
+ 		OPT_BOOL(0, "checkout", &opts.checkout, N_("populate the new working tree")),
++		OPT_BOOL(0, "cow", &opts.cow, N_("share verified files with an existing worktree")),
+ 		OPT_BOOL(0, "lock", &keep_locked, N_("keep the new working tree locked")),
+ 		OPT_STRING(0, "reason", &lock_reason, N_("string"),
+ 			   N_("reason for locking")),
+@@ -860,6 +876,7 @@ static int add(int ac, const char **av, const char *prefix,
+ 
+ 	memset(&opts, 0, sizeof(opts));
+ 	opts.checkout = 1;
++	opts.cow = use_cow;
+ 	opts.relative_paths = use_relative_paths;
+ 	ac = parse_options(ac, av, prefix, options, git_worktree_add_usage, 0);
+ 	if (!!opts.detach + !!new_branch + !!new_branch_force > 1)
+@@ -887,6 +904,17 @@ static int add(int ac, const char **av, const char *prefix,
+ 		usage_with_options(git_worktree_add_usage, options);
+ 
+ 	path = prefix_filename(prefix, av[0]);
++	if (opts.cow) {
++		struct stat st;
++		size_t len = strlen(path);
++
++		while (len > 1 && is_dir_sep(path[len - 1]))
++			path[--len] = '\0';
++		if (!lstat(path, &st))
++			die(_("'%s' already exists"), path);
++		if (errno != ENOENT)
++			die_errno(_("cannot inspect CoW worktree destination '%s'"), path);
++	}
+ 	branch = ac < 2 ? "HEAD" : av[1];
+ 	used_new_branch_options = new_branch || new_branch_force;
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 0c59829..49c1f75 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,3 +2,5 @@ pub mod csum_file;
+ pub mod hash;
+ pub mod loose;
+ pub mod varint;
++#[cfg(any(target_os = "linux", target_os = "macos"))]
++mod worktree_cow;
+diff --git a/src/worktree_cow.rs b/src/worktree_cow.rs
+new file mode 100644
+index 0000000..b2085de
+--- /dev/null
++++ b/src/worktree_cow.rs
+@@ -0,0 +1,338 @@
++// MIT License
++//
++// Copyright (c) 2026 Leandro Ostera
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in all
++// copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++// SOFTWARE.
++
++use std::ffi::{c_char, CStr};
++
++#[repr(C)]
++struct CloneFile {
++    name: *const c_char,
++    mode: u32,
++    symlink: i32,
++    cloned: i32,
++    #[cfg(target_os = "macos")]
++    verification: *mut std::ffi::c_void,
++}
++
++struct Job<'a> {
++    name: &'a CStr,
++    mode: u32,
++    #[cfg(target_os = "macos")]
++    symlink: bool,
++    cloned: &'a mut i32,
++}
++
++#[cfg(any(target_os = "linux", target_os = "macos"))]
++#[no_mangle]
++unsafe extern "C" fn git_worktree_cow_clone(
++    donor: *const c_char,
++    files: *mut CloneFile,
++    count: usize,
++    mask: u32,
++    directories: *mut usize,
++) -> i32 {
++    // The caller owns the array and names, and does not access them until all jobs join.
++    let donor = unsafe { CStr::from_ptr(donor) };
++    let files = unsafe { std::slice::from_raw_parts_mut(files, count) };
++    let jobs: Vec<_> = files
++        .iter_mut()
++        .filter(|file| !file.name.is_null())
++        .map(|file| Job {
++            name: unsafe { CStr::from_ptr(file.name) },
++            mode: file.mode,
++            #[cfg(target_os = "macos")]
++            symlink: file.symlink != 0,
++            cloned: &mut file.cloned,
++        })
++        .collect();
++
++    match native::clone_files(donor, jobs, mask) {
++        Ok(count) => {
++            unsafe { *directories = count };
++            0
++        }
++        Err(_) => -1,
++    }
++}
++
++#[cfg(target_os = "linux")]
++mod native {
++    use super::Job;
++    use std::{
++        ffi::{c_char, CStr, CString, OsStr},
++        fs, io,
++        os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::ffi::OsStrExt},
++        thread,
++    };
++
++    extern "C" {
++        fn worktree_cow_open_parent_xfs(path: *const c_char) -> i32;
++        fn worktree_cow_clone_xfs(
++            donor: i32, name: *const c_char, parent: i32, leaf: *const c_char, mode: u32,
++        ) -> i32;
++    }
++
++    pub(super) fn clone_files(
++        donor: &CStr,
++        mut jobs: Vec<Job<'_>>,
++        _mask: u32,
++    ) -> io::Result<usize> {
++        let Ok(donor) = fs::File::open(OsStr::from_bytes(donor.to_bytes())) else {
++            return Ok(0);
++        };
++        let donor_fd = donor.as_raw_fd();
++        if jobs.is_empty() {
++            return Ok(0);
++        }
++
++        let process = |chunk: &mut [Job<'_>]| {
++            let mut previous_parent = None;
++            let mut parent_fd = None;
++            for job in chunk {
++                let name = job.name.to_bytes();
++                let (parent, leaf) = name.iter().rposition(|byte| *byte == b'/')
++                    .map_or((&name[..0], 0), |sep| (&name[..sep], sep + 1));
++                if Some(parent) != previous_parent {
++                    let parent_path = CString::new(parent).expect("NUL-terminated index path");
++                    let fd = unsafe { worktree_cow_open_parent_xfs(parent_path.as_ptr()) };
++                    parent_fd = (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) });
++                    previous_parent = Some(parent);
++                }
++                let Some(ref parent_fd) = parent_fd else { continue };
++                // The leaf and the full name share the same terminating NUL.
++                let result = unsafe {
++                    worktree_cow_clone_xfs(
++                        donor_fd, job.name.as_ptr(), parent_fd.as_raw_fd(),
++                        job.name.as_ptr().add(leaf), job.mode,
++                    )
++                };
++                *job.cloned = match result {
++                    0 => 1,
++                    -2 => -1,
++                    _ => 0,
++                };
++            }
++        };
++
++        let workers = thread::available_parallelism().map_or(1, |cpus| cpus.get().min(4));
++        let chunk_size = jobs.len().div_ceil(workers);
++        thread::scope(|scope| {
++            let mut chunks = jobs.chunks_mut(chunk_size);
++            let first = chunks.next().unwrap();
++            for chunk in chunks {
++                let _ = thread::Builder::new().spawn_scoped(scope, move || process(chunk));
++            }
++            process(first);
++        });
++        if jobs.iter().any(|job| *job.cloned < 0) {
++            return Err(io::Error::other("failed to discard an unsuccessful reflink"));
++        }
++        Ok(0)
++    }
++}
++
++#[cfg(target_os = "macos")]
++mod native {
++    use super::Job;
++    use std::{
++        collections::BTreeMap,
++        ffi::{c_char, CStr, CString, OsStr, OsString},
++        fs, io,
++        os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
++        path::{Path, PathBuf},
++    };
++
++    extern "C" {
++        fn worktree_cow_clone_apfs(source: *const c_char, destination: *const c_char) -> i32;
++        fn worktree_cow_clear_flags(path: *const c_char) -> i32;
++        fn worktree_cow_normalize_apfs(path: *const c_char, mode: u32) -> i32;
++        fn worktree_cow_install_apfs(source: *const c_char, destination: *const c_char) -> i32;
++        fn worktree_cow_can_snapshot() -> i32;
++    }
++
++    fn c_path(path: &Path) -> CString {
++        CString::new(path.as_os_str().as_bytes()).expect("filesystem path without NUL")
++    }
++
++    fn normalize(path: &Path, mode: u32) -> bool {
++        unsafe { worktree_cow_normalize_apfs(c_path(path).as_ptr(), mode) == 0 }
++    }
++
++    fn clone(source: &Path, destination: &Path) -> bool {
++        unsafe { worktree_cow_clone_apfs(c_path(source).as_ptr(), c_path(destination).as_ptr()) == 0 }
++    }
++
++    #[derive(Default)]
++    struct Directory<'a> {
++        directories: BTreeMap<&'a OsStr, Directory<'a>>,
++        files: BTreeMap<&'a OsStr, Job<'a>>,
++    }
++
++    impl Directory<'_> {
++        fn matches(&self, path: &Path, sanitize_with_mask: Option<u32>) -> io::Result<bool> {
++            if let Some(mask) = sanitize_with_mask {
++                if !normalize(path, 0o777 & !mask) {
++                    return Ok(false);
++                }
++            }
++            let mut seen = 0;
++            for entry in fs::read_dir(path)? {
++                let entry = entry?;
++                let name = entry.file_name();
++                let kind = entry.file_type()?;
++                let tracked = if kind.is_dir() {
++                    match self.directories.get(&name.as_os_str()) {
++                        Some(child) => child.matches(&entry.path(), sanitize_with_mask)?,
++                        None => false,
++                    }
++                } else {
++                    self.files.get(&name.as_os_str()).is_some_and(|file| {
++                        let same_type = if file.symlink { kind.is_symlink() } else { kind.is_file() };
++                        same_type && sanitize_with_mask.is_none_or(|mask| {
++                            normalize(&entry.path(), file.mode & !mask)
++                        })
++                    })
++                };
++                if !tracked {
++                    return Ok(false);
++                }
++                seen += 1;
++            }
++            Ok(seen == self.files.len() + self.directories.len())
++        }
++
++        fn mark_cloned(&mut self) {
++            for file in self.files.values_mut() {
++                *file.cloned = 1;
++            }
++            for child in self.directories.values_mut() {
++                child.mark_cloned();
++            }
++        }
++
++        fn populate(
++            &mut self,
++            donor: &Path,
++            target: &Path,
++            snapshot: Option<&Path>,
++            mask: u32,
++            directories: &mut usize,
++        ) -> io::Result<()> {
++            for (name, dir) in &mut self.directories {
++                let source = donor.join(name);
++                let destination = target.join(name);
++                if let Some(snapshot) = snapshot {
++                    if fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_dir())
++                        && dir.matches(&source, None).unwrap_or(false) && clone(&source, snapshot)
++                    {
++                        // Recheck inventory after clonefile to reject concurrent donor additions.
++                        if dir.matches(snapshot, Some(mask)).unwrap_or(false)
++                            && unsafe {
++                                worktree_cow_install_apfs(
++                                    c_path(snapshot).as_ptr(), c_path(&destination).as_ptr(),
++                                ) == 0
++                            }
++                        {
++                            dir.mark_cloned();
++                            *directories += 1;
++                            continue;
++                        }
++                        discard(snapshot)?;
++                    }
++                }
++                if fs::create_dir(&destination).is_ok()
++                    || fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_dir())
++                {
++                    dir.populate(&source, &destination, snapshot, mask, directories)?;
++                }
++            }
++
++            for (name, file) in &mut self.files {
++                let source = donor.join(name);
++                let destination = target.join(name);
++                if !file.symlink && fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file())
++                    && clone(&source, &destination)
++                {
++                    if normalize(&destination, file.mode & !mask) {
++                        *file.cloned = 1;
++                    } else {
++                        discard(&destination)?;
++                    }
++                }
++            }
++            Ok(())
++        }
++    }
++
++    fn discard(path: &Path) -> io::Result<()> {
++        if unsafe { worktree_cow_clear_flags(c_path(path).as_ptr()) } != 0 {
++            return Err(io::Error::last_os_error());
++        }
++        if fs::symlink_metadata(path)?.is_dir() {
++            for entry in fs::read_dir(path)? {
++                discard(&entry?.path())?;
++            }
++            fs::remove_dir(path)
++        } else {
++            fs::remove_file(path)
++        }
++    }
++
++    fn scratch() -> Option<PathBuf> {
++        if unsafe { worktree_cow_can_snapshot() } == 0 {
++            return None;
++        }
++        let mut builder = fs::DirBuilder::new();
++        builder.mode(0o700);
++        (0..16).find_map(|counter| {
++            let path = PathBuf::from(OsString::from(format!(
++                ".git-cow-{}-{counter}", std::process::id(),
++            )));
++            builder.create(&path).ok().map(|()| path)
++        })
++    }
++
++    pub(super) fn clone_files(donor: &CStr, jobs: Vec<Job<'_>>, mask: u32) -> io::Result<usize> {
++        let donor = Path::new(OsStr::from_bytes(donor.to_bytes()));
++        let mut tree = Directory::default();
++        for job in jobs {
++            let name = Path::new(OsStr::from_bytes(job.name.to_bytes()));
++            let parent = name.parent().expect("relative index path");
++            let mut directory = &mut tree;
++            for component in parent.components() {
++                directory = directory.directories.entry(component.as_os_str()).or_default();
++            }
++            directory.files.insert(
++                name.file_name().expect("nonempty index path"),
++                job,
++            );
++        }
++
++        let scratch = scratch();
++        let snapshot = scratch.as_ref().map(|path| path.join("snapshot"));
++        let mut directories = 0;
++        let result = tree.populate(donor, Path::new("."), snapshot.as_deref(), mask, &mut directories);
++        if let Some(path) = scratch {
++            discard(&path)?;
++        }
++        result.map(|()| directories)
++    }
++}
+diff --git a/unpack-trees.c b/unpack-trees.c
+index 1802809..c3a4823 100644
+--- a/unpack-trees.c
++++ b/unpack-trees.c
+@@ -31,6 +31,7 @@
+ #include "entry.h"
+ #include "parallel-checkout.h"
+ #include "setup.h"
++#include "worktree-cow.h"
+ 
+ /*
+  * Error messages expected by scripts out of plumbing commands such as
+@@ -425,7 +426,8 @@ static int must_checkout(const struct cache_entry *ce,
+ static int check_updates(struct unpack_trees_options *o,
+ 			 struct index_state *index)
+ {
+-	unsigned cnt = 0;
++	unsigned cnt = 0, verified = 0;
++	struct cow_file *clones = NULL;
+ 	int errs = 0;
+ 	struct progress *progress;
+ 	struct checkout state = CHECKOUT_INIT;
+@@ -473,6 +475,9 @@ static int check_updates(struct unpack_trees_options *o,
+ 	if (should_update_submodules())
+ 		load_gitmodules_file(index, &state);
+ 
++	if (o->worktree_cow_commit)
++		clones = worktree_cow_prepare(index, o->worktree_cow_commit);
++
+ 	if (repo_has_promisor_remote(the_repository))
+ 		/*
+ 		 * Prefetch the objects that are to be checked out in the loop
+@@ -495,12 +500,22 @@ static int check_updates(struct unpack_trees_options *o,
+ 				BUG("both update and delete flags are set on %s",
+ 				    ce->name);
+ 			ce->ce_flags &= ~CE_UPDATE;
+-			errs |= checkout_entry(ce, &state, NULL, NULL);
++			if (worktree_cow_accept(clones, i, &state, ce))
++				verified++;
++			else
++				errs |= checkout_entry(ce, &state, NULL, NULL);
+ 
+ 			if (last_pc_queue_size == pc_queue_size())
+ 				display_progress(progress, ++cnt);
+ 		}
+ 	}
++	if (clones) {
++		if (verified && !index->version && index->repo->settings.index_version < 0 &&
++		    !getenv("GIT_INDEX_VERSION"))
++			index->version = 4;
++		trace2_data_intmax("worktree-cow", index->repo, "verified", verified);
++		worktree_cow_release(clones);
++	}
+ 	if (pc_workers > 1)
+ 		errs |= run_parallel_checkout(&state, pc_workers, pc_threshold,
+ 					      progress, &cnt);
+diff --git a/unpack-trees.h b/unpack-trees.h
+index 5867e26..5e2a90d 100644
+--- a/unpack-trees.h
++++ b/unpack-trees.h
+@@ -55,6 +55,7 @@ enum unpack_trees_reset_type {
+ };
+ 
+ struct unpack_trees_options {
++	const struct object_id *worktree_cow_commit;
+ 	unsigned int merge,
+ 		     update,
+ 		     preserve_ignored,
+diff --git a/worktree-cow.c b/worktree-cow.c
+new file mode 100644
+index 0000000..f8d22d3
+--- /dev/null
++++ b/worktree-cow.c
+@@ -0,0 +1,631 @@
++/*
++ * MIT License
++ *
++ * Copyright (c) 2026 Leandro Ostera
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in all
++ * copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++ * SOFTWARE.
++ */
++#define USE_THE_REPOSITORY_VARIABLE
++
++#include "git-compat-util.h"
++#include "commit.h"
++#include "convert.h"
++#include "entry.h"
++#include "environment.h"
++#include "dir.h"
++#include "object-file.h"
++#include "odb.h"
++#include "pathspec.h"
++#include "promisor-remote.h"
++#include "read-cache.h"
++#include "repository.h"
++#include "repo-settings.h"
++#include "symlinks.h"
++#include "trace2.h"
++#include "tree.h"
++#include "worktree.h"
++#include "worktree-cow.h"
++
++#if defined(WITH_RUST) && (defined(__APPLE__) || defined(__linux__))
++#ifdef __APPLE__
++#include <pthread.h>
++#include <sys/acl.h>
++#include <sys/clonefile.h>
++#include <sys/mount.h>
++#include <sys/xattr.h>
++#elif defined(__linux__)
++#include <linux/fs.h>
++#include <linux/magic.h>
++#include <linux/openat2.h>
++#include <sys/ioctl.h>
++#include <sys/syscall.h>
++#include <sys/vfs.h>
++#endif
++
++struct cow_file {
++	const char *name;
++	unsigned mode;
++	int symlink;
++	int cloned;
++#ifdef __APPLE__
++	struct cow_verification *verification;
++#endif
++};
++
++struct donor_match {
++	struct index_state *index;
++	struct cow_file *files;
++	size_t matches;
++};
++
++int git_worktree_cow_clone(const char *donor, struct cow_file *files,
++			    size_t count, unsigned mask, size_t *directories);
++
++static int clonable_mode(struct index_state *index, unsigned mode)
++{
++#ifdef __APPLE__
++	if (S_ISLNK(mode))
++		return repo_has_symlinks(index->repo);
++#else
++	(void)index;
++#endif
++	return S_ISREG(mode);
++}
++
++static void record_match(struct donor_match *match, size_t pos)
++{
++	const struct cache_entry *ce = match->index->cache[pos];
++
++	match->files[pos].name = ce->name;
++	match->files[pos].mode = ce->ce_mode & 0100 ? 0777 : 0666;
++	match->files[pos].symlink = S_ISLNK(ce->ce_mode);
++	match->matches++;
++}
++
++static int match_donor_path(const struct object_id *oid, struct strbuf *base,
++			    const char *name, unsigned mode, void *data)
++{
++	struct donor_match *match = data;
++	struct index_state *index = match->index;
++	size_t base_len = base->len;
++	int pos;
++	const struct cache_entry *ce;
++
++	if (S_ISDIR(mode))
++		return READ_TREE_RECURSIVE;
++	if (!clonable_mode(index, mode))
++		return 0;
++	strbuf_addstr(base, name);
++	pos = index_name_pos(index, base->buf, base->len);
++	strbuf_setlen(base, base_len);
++	if (pos < 0)
++		return 0;
++	ce = index->cache[pos];
++	if ((mode & S_IFMT) == (ce->ce_mode & S_IFMT) && (ce->ce_flags & CE_UPDATE) &&
++	    oideq(oid, &ce->oid))
++		record_match(match, pos);
++	return 0;
++}
++
++static struct cow_file *select_donor(struct index_state *index,
++				     struct tree *target, char **donor_path)
++{
++	struct repository *repo = index->repo;
++	struct worktree **worktrees;
++	struct pathspec all_paths = { .recursive = 1 };
++	struct cow_file *best = NULL;
++	size_t best_matches = 0, inspected = 0;
++	struct stat destination;
++
++	if (!target || stat(".", &destination))
++		return NULL;
++	worktrees = get_worktrees(repo);
++	for (size_t i = 0; worktrees[i] && inspected < 5; i++) {
++		struct worktree *wt = worktrees[i];
++		struct tree *tree;
++		struct stat source;
++		struct donor_match match = { .index = index };
++		int exact;
++
++		if (wt->is_bare || wt->is_current || is_null_oid(&wt->head_oid) ||
++		    stat(wt->path, &source) || source.st_dev != destination.st_dev ||
++		    !S_ISDIR(source.st_mode))
++			continue;
++		inspected++;
++		tree = repo_parse_tree_indirect(repo, &wt->head_oid);
++		if (!tree)
++			continue;
++		exact = oideq(&tree->object.oid, &target->object.oid);
++		CALLOC_ARRAY(match.files, index->cache_nr);
++		if (exact) {
++			for (size_t j = 0; j < index->cache_nr; j++) {
++				struct cache_entry *ce = index->cache[j];
++				if ((ce->ce_flags & CE_UPDATE) && clonable_mode(index, ce->ce_mode))
++					record_match(&match, j);
++			}
++		} else if (read_tree(repo, tree, &all_paths, match_donor_path, &match)) {
++			free(match.files);
++			continue;
++		}
++		if (match.matches <= best_matches) {
++			free(match.files);
++			continue;
++		}
++		free(best);
++		free(*donor_path);
++		best = match.files;
++		best_matches = match.matches;
++		*donor_path = xstrdup(wt->path);
++		if (exact)
++			break;
++	}
++	free_worktrees(worktrees);
++	return best;
++}
++
++static int found_replace_ref(const struct reference *ref UNUSED, void *data UNUSED)
++{
++	return 1;
++}
++
++static int supported_filesystem(void)
++{
++	struct statfs fs;
++	if (statfs(".", &fs))
++		return 0;
++#ifdef __APPLE__
++	return !strcmp(fs.f_fstypename, "apfs");
++#else
++	return fs.f_type == XFS_SUPER_MAGIC;
++#endif
++}
++
++#ifdef __APPLE__
++struct cow_verification {
++	struct stat metadata;
++	struct object_id oid;
++	int valid;
++};
++
++struct hash_batch {
++	struct index_state *index;
++	struct cow_file *files;
++	size_t count;
++};
++
++static void *hash_clones(void *data)
++{
++	struct hash_batch *batch = data;
++
++	for (size_t i = 0; i < batch->count; i++) {
++		struct cow_file *file = &batch->files[i];
++		struct cow_verification *record = file->verification;
++		int fd;
++
++		if (!file->cloned || file->symlink)
++			continue;
++		fd = open(file->name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY);
++		if (fd < 0)
++			continue;
++		if (fstat(fd, &record->metadata) || !S_ISREG(record->metadata.st_mode)) {
++			close(fd);
++			continue;
++		}
++		record->valid = !index_fd(batch->index, &record->oid, fd, &record->metadata,
++					  OBJ_BLOB, NULL, 0);
++	}
++	return NULL;
++}
++
++static void hash_apfs_batch(struct index_state *index, struct cow_file *files)
++{
++	enum { WORKERS = 4 };
++	struct cow_verification *records;
++	struct hash_batch batch[WORKERS];
++	pthread_t thread[WORKERS];
++	int started[WORKERS] = { 0 };
++	size_t count = index->cache_nr;
++	size_t workers;
++
++	/* index_fd() lazily populates the repository's big file threshold. */
++	workers = repo_settings_get_big_file_threshold(index->repo) && count >= 128 ?
++		  WORKERS : 1;
++	CALLOC_ARRAY(records, count);
++	for (size_t i = 0; i < count; i++)
++		files[i].verification = &records[i];
++	for (size_t i = 0; i < workers; i++) {
++		size_t first = count * i / workers;
++		size_t last = count * (i + 1) / workers;
++
++		batch[i] = (struct hash_batch) {
++			.index = index,
++			.files = &files[first],
++			.count = last - first,
++		};
++		if (i < workers - 1)
++			started[i] = !pthread_create(&thread[i], NULL, hash_clones, &batch[i]);
++		if (!started[i])
++			hash_clones(&batch[i]);
++	}
++	for (size_t i = 0; i < workers - 1; i++)
++		if (started[i])
++			pthread_join(thread[i], NULL);
++}
++#endif
++
++static int requires_blob_fetch(struct index_state *index)
++{
++	struct object_database *odb = index->repo->objects;
++
++	if (!repo_has_promisor_remote(index->repo))
++		return 0;
++	for (size_t i = 0; i < index->cache_nr; i++) {
++		const struct cache_entry *ce = index->cache[i];
++
++		if ((ce->ce_flags & CE_UPDATE) && !S_ISGITLINK(ce->ce_mode) &&
++		    !odb_has_object(odb, &ce->oid, ODB_HAS_OBJECT_RECHECK_PACKED))
++			return 1;
++	}
++	return 0;
++}
++
++struct cow_file *worktree_cow_prepare(struct index_state *index,
++				      const struct object_id *commit)
++{
++	struct repository *repo = index->repo;
++	struct cow_file *files;
++	char *donor = NULL;
++	size_t directories = 0;
++	int fetch_if_missing = repo->fetch_if_missing;
++	mode_t mask;
++
++	if (!supported_filesystem() || repo_config_values(repo)->apply_sparse_checkout ||
++	    file_exists(repo_get_graft_file(repo)) ||
++	    refs_for_each_replace_ref(get_main_ref_store(repo), found_replace_ref, NULL) ||
++	    requires_blob_fetch(index))
++		return NULL;
++
++	repo->fetch_if_missing = 0;
++	files = select_donor(index, repo_parse_tree_indirect(repo, commit), &donor);
++	repo->fetch_if_missing = fetch_if_missing;
++	if (files) {
++		mask = umask(0);
++		umask(mask);
++		if (git_worktree_cow_clone(donor, files, index->cache_nr, mask, &directories))
++			die("could not clean up unsuccessful worktree clones");
++		trace2_data_intmax("worktree-cow", repo, "directories", directories);
++#ifdef __APPLE__
++		hash_apfs_batch(index, files);
++#endif
++	}
++	free(donor);
++	return files;
++}
++
++static int matches_conversion(const struct checkout *state, struct cache_entry *ce,
++			      const struct conv_attrs *ca, const struct strbuf *bytes)
++{
++	struct object_id oid;
++	struct checkout_metadata meta;
++	struct strbuf converted = STRBUF_INIT;
++	char *blob = NULL;
++	const char *expected = bytes->buf;
++	size_t expected_size = bytes->len;
++	int match;
++
++	hash_object_file(the_hash_algo, bytes->buf, bytes->len, OBJ_BLOB, &oid);
++	if (!oideq(&oid, &ce->oid)) {
++		blob = read_blob_entry(ce, &expected_size);
++		if (!blob)
++			return 0;
++		expected = blob;
++	}
++	clone_checkout_metadata(&meta, &state->meta, &ce->oid);
++	if (convert_to_working_tree_ca(ca, ce->name, expected, expected_size, &converted, &meta)) {
++		expected = converted.buf;
++		expected_size = converted.len;
++	}
++	match = bytes->len == expected_size && !memcmp(bytes->buf, expected, bytes->len);
++	strbuf_release(&converted);
++	free(blob);
++	return match;
++}
++
++static int no_checkout_conversion(const struct conv_attrs *ca)
++{
++	return !ca->drv && !ca->ident && !ca->working_tree_encoding &&
++	       ca->crlf_action != CRLF_TEXT_CRLF && ca->crlf_action != CRLF_AUTO_CRLF &&
++	       ca->crlf_action != CRLF_AUTO;
++}
++
++static int verify_clone(const struct checkout *state, struct cache_entry *ce,
++			int fd, struct stat *st)
++{
++	struct conv_attrs ca;
++	struct object_id oid;
++	int accepted = 0;
++
++	if (fstat(fd, st) || !S_ISREG(st->st_mode) || st->st_nlink != 1 ||
++	    (st->st_mode & 0100) != (ce->ce_mode & 0100))
++		goto close_file;
++
++	convert_attrs(state->istate, &ca, ce->name);
++	if (ca.drv)
++		goto close_file;
++	if (no_checkout_conversion(&ca))
++		return !index_fd(state->istate, &oid, fd, st, OBJ_BLOB, NULL, 0) &&
++		       oideq(&oid, &ce->oid);
++
++	if ((uintmax_t)st->st_size <= repo_settings_get_big_file_threshold(state->istate->repo)) {
++		struct strbuf bytes = STRBUF_INIT;
++
++		if (strbuf_read(&bytes, fd, 0) >= 0)
++			accepted = matches_conversion(state, ce, &ca, &bytes);
++		strbuf_release(&bytes);
++	}
++close_file:
++	close(fd);
++	return accepted;
++}
++
++static int verify_link(struct cache_entry *ce, struct stat *st)
++{
++	struct object_id oid;
++	struct strbuf target = STRBUF_INIT;
++	int accepted = 0;
++
++	if (!lstat(ce->name, st) && S_ISLNK(st->st_mode) && st->st_nlink == 1 &&
++	    strbuf_readlink(&target, ce->name, st->st_size) >= 0) {
++		hash_object_file(the_hash_algo, target.buf, target.len, OBJ_BLOB, &oid);
++		accepted = oideq(&oid, &ce->oid);
++	}
++	strbuf_release(&target);
++	return accepted;
++}
++
++#ifdef __APPLE__
++static int same_timestamp(struct timespec a, struct timespec b)
++{
++	return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
++}
++
++static int accept_prehashed(const struct cow_verification *record, const struct checkout *state,
++			    struct cache_entry *ce, struct stat *current)
++{
++	const struct stat *hashed = &record->metadata;
++	struct conv_attrs ca;
++
++	if (!record->valid || !oideq(&record->oid, &ce->oid) ||
++	    lstat(ce->name, current) || !S_ISREG(current->st_mode) ||
++	    current->st_nlink != 1 || (current->st_mode & 0100) != (ce->ce_mode & 0100) ||
++	    current->st_dev != hashed->st_dev || current->st_ino != hashed->st_ino ||
++	    current->st_size != hashed->st_size ||
++	    !same_timestamp(current->st_mtimespec, hashed->st_mtimespec) ||
++	    !same_timestamp(current->st_ctimespec, hashed->st_ctimespec))
++		return 0;
++
++	convert_attrs(state->istate, &ca, ce->name);
++	return no_checkout_conversion(&ca);
++}
++#endif
++
++int worktree_cow_accept(const struct cow_file *files, size_t pos,
++			const struct checkout *state, struct cache_entry *ce)
++{
++	struct stat st;
++	int accepted;
++
++	if (!files || !files[pos].cloned)
++		return 0;
++	if (has_symlink_leading_path(ce->name, ce_namelen(ce)))
++		return 0;
++
++	if (files[pos].symlink) {
++		accepted = verify_link(ce, &st);
++	} else {
++		accepted = 0;
++#ifdef __APPLE__
++		accepted = accept_prehashed(files[pos].verification, state, ce, &st);
++#endif
++		if (!accepted) {
++			int fd = open(ce->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
++
++			accepted = fd >= 0 && verify_clone(state, ce, fd, &st);
++		}
++	}
++	if (accepted) {
++		update_ce_after_write(state, ce, &st);
++		return 1;
++	}
++	if (unlink(ce->name) && errno != ENOENT)
++		die_errno("cannot remove rejected worktree clone '%s'", ce->name);
++	return 0;
++}
++
++#ifdef __APPLE__
++int worktree_cow_can_snapshot(void)
++{
++	acl_t acl = acl_get_file(".", ACL_TYPE_EXTENDED);
++
++	if (!acl)
++		return errno == ENOENT;
++	acl_free(acl);
++	return 0;
++}
++
++int worktree_cow_clone_apfs(const char *source, const char *destination)
++{
++	return clonefile(source, destination,
++			 CLONE_NOFOLLOW | CLONE_NOFOLLOW_ANY | CLONE_NOOWNERCOPY);
++}
++
++static int clear_clone_flags(const char *path, unsigned flags)
++{
++	const unsigned donor_flags = UF_NODUMP | UF_IMMUTABLE | UF_APPEND | UF_OPAQUE | UF_HIDDEN;
++
++	return (flags & donor_flags) ? lchflags(path, flags & ~donor_flags) : 0;
++}
++
++int worktree_cow_clear_flags(const char *path)
++{
++	struct stat st;
++
++	if (lstat(path, &st))
++		return -1;
++	return clear_clone_flags(path, st.st_flags);
++}
++
++int worktree_cow_normalize_apfs(const char *path, unsigned mode)
++{
++	char buffer[1024], *names = buffer;
++	ssize_t len;
++	struct stat st;
++	int err = 0;
++
++	if (lstat(path, &st) || clear_clone_flags(path, st.st_flags))
++		return -1;
++	if (!S_ISLNK(st.st_mode) && (st.st_mode & 07777) != mode && chmod(path, mode))
++		return -1;
++
++	len = listxattr(path, buffer, sizeof(buffer), XATTR_NOFOLLOW);
++	if (len < 0 && errno == ERANGE) {
++		len = listxattr(path, NULL, 0, XATTR_NOFOLLOW);
++		if (len < 0)
++			return -1;
++		names = xmalloc(len);
++		len = listxattr(path, names, len, XATTR_NOFOLLOW);
++	}
++	for (char *name = names; len > 0 && name < names + len;
++	     name += strlen(name) + 1) {
++		if (!strcmp(name, "com.apple.provenance"))
++			continue;
++		if (removexattr(path, name, XATTR_NOFOLLOW)) {
++			err = -1;
++			break;
++		}
++	}
++	if (len < 0)
++		err = -1;
++	if (names != buffer)
++		free(names);
++	return err;
++}
++
++int worktree_cow_install_apfs(const char *source, const char *destination)
++{
++	return renameatx_np(AT_FDCWD, source, AT_FDCWD, destination, RENAME_EXCL);
++}
++#else
++static int open_cow_path(int dirfd, const char *path, unsigned flags, unsigned mode)
++{
++	struct open_how how = {
++		.flags = flags | O_CLOEXEC,
++		.mode = mode,
++		.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
++	};
++	return syscall(SYS_openat2, dirfd, path, &how, sizeof(how));
++}
++
++int worktree_cow_open_parent_xfs(const char *path)
++{
++	char *copy, *component, *slash;
++	int fd = -1;
++
++	if (*path) {
++		fd = open_cow_path(AT_FDCWD, path, O_RDONLY | O_DIRECTORY, 0);
++		if (fd >= 0 || errno != ENOENT)
++			return fd;
++	}
++
++	fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	if (fd < 0 || !*path)
++		return fd;
++	copy = xstrdup(path);
++	component = copy;
++	do {
++		int next;
++
++		slash = strchr(component, '/');
++		if (slash)
++			*slash = '\0';
++		if (mkdirat(fd, component, 0777) && errno != EEXIST) {
++			close(fd);
++			fd = -1;
++			break;
++		}
++		next = openat(fd, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++		close(fd);
++		fd = next;
++		component = slash ? slash + 1 : NULL;
++	} while (fd >= 0 && component);
++	free(copy);
++	return fd;
++}
++
++int worktree_cow_clone_xfs(int donor, const char *name, int parent,
++			   const char *leaf, unsigned mode)
++{
++	struct stat st;
++	struct timespec times[2] = { { .tv_nsec = UTIME_OMIT } };
++	int source, target, result = -1;
++
++	source = open_cow_path(donor, name, O_RDONLY | O_NONBLOCK, 0);
++	if (source < 0)
++		return -1;
++	if (fstat(source, &st) || !S_ISREG(st.st_mode))
++		goto done;
++	target = openat(parent, leaf, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
++	if (target < 0)
++		goto done;
++	result = ioctl(target, FICLONE, source);
++	if (!result) {
++		times[1] = st.st_mtim;
++		result = futimens(target, times);
++	}
++	close(target);
++	if (result && unlinkat(parent, leaf, 0))
++		result = -2;
++done:
++	close(source);
++	return result;
++}
++#endif
++
++#else
++struct cow_file *worktree_cow_prepare(struct index_state *index UNUSED,
++				      const struct object_id *commit UNUSED)
++{
++	return NULL;
++}
++
++int worktree_cow_accept(const struct cow_file *files UNUSED, size_t pos UNUSED,
++			const struct checkout *state UNUSED, struct cache_entry *ce UNUSED)
++{
++	return 0;
++}
++#endif
++
++void worktree_cow_release(struct cow_file *files)
++{
++#if defined(WITH_RUST) && defined(__APPLE__)
++	if (files)
++		free(files[0].verification);
++#endif
++	free(files);
++}
+diff --git a/worktree-cow.h b/worktree-cow.h
+new file mode 100644
+index 0000000..e26f8ec
+--- /dev/null
++++ b/worktree-cow.h
+@@ -0,0 +1,17 @@
++#ifndef WORKTREE_COW_H
++#define WORKTREE_COW_H
++
++struct cache_entry;
++struct checkout;
++struct cow_file;
++struct index_state;
++struct object_id;
++
++struct cow_file *worktree_cow_prepare(struct index_state *index,
++				      const struct object_id *commit);
++int worktree_cow_accept(const struct cow_file *files, size_t pos,
++			const struct checkout *state, struct cache_entry *ce);
++
++void worktree_cow_release(struct cow_file *files);
++
++#endif

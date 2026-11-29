@@ -28,11 +28,12 @@ ZLIB_VERSION ?= $(shell sh scripts/source-lock.sh zlib version)
 ZLIB_ARCHIVE_URL ?= $(shell sh scripts/source-lock.sh zlib url)
 ZLIB_ARCHIVE_SHA256 ?= $(shell sh scripts/source-lock.sh zlib sha256)
 GIT_SOURCE_DIR ?= src/git-$(GIT_VERSION)
+RUST_CHANNEL := $(shell jaq --from toml -er '.toolchain.channel' rust-toolchain.toml)
 
 MACOS_CFLAGS ?= -O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong
 MACOS_LDFLAGS ?= -flto -Wl,-dead_strip
 
-.PHONY: build verify test lint clean fetch package compile build-linux build-macos
+.PHONY: build verify verify-cow test lint clean fetch package compile build-linux build-macos
 
 test:
 	sh tests/package-archive.sh
@@ -40,6 +41,7 @@ test:
 lint:
 	sh -n tests/package-archive.sh
 	sh -n tests/relocatable-layout.sh
+	sh -n tests/cow-worktree.sh
 	sh -n scripts/archive.sh
 	sh -n scripts/audit-release.sh
 	sh -n scripts/download-git-source.sh
@@ -72,6 +74,9 @@ package:
 verify:
 	sh scripts/verify-archive.sh "$(OUT_DIR)" "$(TARGET)"
 
+verify-cow:
+	sh tests/cow-worktree.sh "$(BIN_DIR)/bin/git" "$(COW_TEST_ROOT)"
+
 clean:
 	@for artifact in ./dist ./out; do \
 	  if test -L "$$artifact" || { test -e "$$artifact" && ! test -d "$$artifact"; }; then \
@@ -88,6 +93,8 @@ build-linux:
 			--build-context=git-patches=./patches \
 			--platform=$(DOCKER_PLATFORM) \
 			--progress=plain \
+			--build-arg=RUST_CHANNEL=$(RUST_CHANNEL) \
+			--build-arg=RUST_TARGET=$(TARGET) \
 			--build-arg=GIT_VERSION=$(GIT_VERSION) \
 			--build-arg=GIT_ARCHIVE_URL=$(GIT_ARCHIVE_URL) \
 			--build-arg=GIT_ARCHIVE_SHA256=$(GIT_ARCHIVE_SHA256) \
@@ -146,7 +153,8 @@ build-macos:
 		ranlib="$$(xcrun --sdk macosx --find ranlib)"; \
 		strip="$$(xcrun --sdk macosx --find strip)"; \
 		jobs="$$(sysctl -n hw.ncpu)"; \
-		$(MAKE) -C "$(GIT_SOURCE_DIR)" -j"$$jobs" \
+		test -n "$(RUST_CHANNEL)"; \
+		RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" $(MAKE) -C "$(GIT_SOURCE_DIR)" -j"$$jobs" \
 			CC="$$cc" \
 			AR="$$ar" \
 			RANLIB="$$ranlib" \
@@ -164,7 +172,6 @@ build-macos:
 			NO_PERL=YesPlease \
 			NO_PYTHON=YesPlease \
 			NO_REGEX=NeedsStartEnd \
-			NO_RUST=YesPlease \
 			NO_TCLTK=YesPlease \
 			RUNTIME_PREFIX=YesPlease \
 			prefix=/usr \

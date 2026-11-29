@@ -4,7 +4,12 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Copy-on-write worktree campaign: not started. The evaluation it rests on is in [Evidence](#evidence). Next item: C1.
+C1–C3 are implemented. All three release archives pass verification, and
+native parity passes on APFS and XFS. C5 documents the patch and parity checks
+for future upgrades. The implementation commit records five paired C4 rounds
+per repository on each filesystem. CoW used less space and CPU time than
+Twig in all four comparisons. Both hosts exceeded the quiet-host gate.
+Next item is the C4 quiet-host elapsed-time rerun on APFS and XFS.
 
 ## Sequence
 
@@ -20,15 +25,23 @@ Goal: `git worktree add --cow` creates an ordinary linked worktree whose unchang
 
 The design comes from [git-twig](https://github.com/leostera/git-twig) at `b199be1e3f0001c88fc4f1bd312b67709d52346f` (MIT). Twig is a separate binary that drives about 20 `git` plumbing subprocesses. The port runs the same algorithm inside Git, so it reads the index, attributes and conversion rules directly and calls `checkout_entry` for paths it cannot share.
 
-The flag is `--cow`, not `--reflink`. Upstream [git/git#2317](https://github.com/git/git/pull/2317) proposes `--reflink` and `worktree.reflink` with different semantics: it clones the whole checkout, untracked files included, then runs `reset --hard`, and does no per-file verification. A distinct name keeps the two from colliding if upstream merges.
+The flag is `--cow`. Set `worktree.cow` to true to enable it by default, and
+pass `--no-cow` to override it for one checkout. Upstream
+[git/git#2317](https://github.com/git/git/pull/2317) proposes `--reflink` and
+`worktree.reflink` for whole-checkout cloning followed by `reset --hard`.
+The two interfaces use distinct names.
 
 ### C1 Build with upstream Rust
 
-Git 2.56 ships an optional Rust static library, `libgitcore.a`, built from `src/*.rs` with no dependencies. The Git Makefile says Rust becomes mandatory in Git 3.0. git-build disables it with `NO_RUST=YesPlease` in `Makefile` and `Dockerfile`.
+Git 2.56 ships an optional Rust static library, `libgitcore.a`, built from
+`src/*.rs` with no Cargo dependencies. The Git Makefile says Rust becomes
+mandatory in Git 3.0. This build enables it on all three release targets.
 
 - Remove `NO_RUST=YesPlease` from both.
 - Build with the toolchain `rust-toolchain.toml` already pins. Add cargo and the `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets to the Linux build image.
-- Replace "Rust omitted" in `README.md` and `AGENTS.md` with the Rust toolchain contract. Add the Rust toolchain to the `toolchain` field `scripts/package.sh` writes into the manifest, which today names only the C compiler or build image.
+- Document the Rust toolchain contract in `README.md` and `AGENTS.md`.
+  Include the Rust toolchain in the package manifest alongside the C compiler
+  or build image.
 
 Done when `make build` and `make verify` pass for all three targets, `scripts/qualify-binaries.sh` still accepts the static PIE Linux binaries, and `test/runtime.sh` passes against each archive.
 
@@ -48,11 +61,15 @@ Port these cases from twig's `crates/git-twig/tests/SAFETY.md`:
 - The new index records stat data, so the first `git status` does not rehash every file.
 - On macOS, extended attributes, BSD flags and ACLs match a stock worktree, not the source file.
 
-Run the macOS cases on APFS. Run the Linux cases on an XFS image formatted with `mkfs.xfs -m reflink=1` and loop-mounted, because CI runners use ext4. Each run must first prove that `FICLONE` works on the test volume, so a fallback cannot pass silently.
+Run the macOS cases on APFS and the Linux cases on a loop-mounted XFS image
+formatted with `mkfs.xfs -m reflink=1`. Each run first probes native cloning
+with `clonefile` or `FICLONE`, then checks Git's verified-clone counts.
 
 ### C3 Port verified copy-on-write creation into `git worktree add`
 
-Add `patches/worktree-cow.patch`. It adds `--cow` to `builtin/worktree.c` and a Rust module `src/worktree_cow.rs` linked into `libgitcore.a`.
+Add `patches/worktree-cow.patch`. It adds `--cow` and `worktree.cow` to
+`builtin/worktree.c` and a Rust module `src/worktree_cow.rs` linked into
+`libgitcore.a`.
 
 The algorithm, with the twig file each step comes from:
 
@@ -78,6 +95,21 @@ Done when `--cow` adds no more space than twig and creates worktrees no slower t
 ### C5 Carry the patch through Git upgrades
 
 Every Git version bump in `sources.lock.json` rebases `patches/worktree-cow.patch` and reruns C2. If upstream merges git/git#2317 or another copy-on-write checkout, compare it with C2 and drop the patch if upstream passes.
+
+Apply the patch to the new pinned release source and regenerate the diff
+against that source. Both builders apply the same patch during source
+preparation. Run `make build TARGET=<triple>` and `make verify TARGET=<triple>`
+for all three targets. Run the archive verification on the target OS.
+
+On macOS, run `make verify-cow COW_TEST_ROOT=<mounted-apfs-volume>`. On Linux,
+create a fresh image with `truncate -s 8G <image>`, format it with
+`mkfs.xfs -m reflink=1 <image>`, and loop-mount it with
+`mount -o loop <image> <mountpoint>`. Give the test user write access to the
+mounted root, then run `make verify-cow COW_TEST_ROOT=<mountpoint>` against the
+Linux build. The test requires a C compiler for its independent filesystem
+probe and Python 3.9 or later for its checkout comparisons. When testing an
+upstream replacement, use its flag and adapt the test to observe successful
+native cloning. Keep the contents, metadata, and index assertions.
 
 ## Evidence
 

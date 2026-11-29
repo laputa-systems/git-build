@@ -10,6 +10,7 @@ set -eu
 #          aarch64-unknown-linux-musl.
 # The toolchain argument defaults to the macOS compiler for the darwin triple
 # and to the pinned builder image in the Dockerfile for the linux triples.
+# The manifest appends the Rust channel pinned in rust-toolchain.toml.
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
     echo "usage: sh scripts/package.sh <prefix_dir> <triple> <out_dir> [toolchain]" >&2
@@ -59,6 +60,8 @@ if [ -z "$toolchain" ]; then
     esac
 fi
 test -n "$toolchain" || { echo "package: cannot determine toolchain" >&2; exit 1; }
+rust_channel=$(jaq --from toml -er '.toolchain.channel' "$repo_root/rust-toolchain.toml")
+toolchain="$toolchain, Rust $rust_channel"
 
 mkdir -p "$out_dir"
 out_dir=$(CDPATH= cd -- "$out_dir" && pwd -P)

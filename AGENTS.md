@@ -5,12 +5,16 @@
 Minimal Git for macOS arm64 and static Linux musl. Linux builds in the shared musl-toolchain image
 (clang, musl and zlib built without GCC) and ships hardened static PIE; macOS uses system Clang and keeps
 iconv for filename normalization. Both omit HTTPS/cURL, Expat, gettext, Perl,
-Python, Tcl/Tk, Gitweb, and Rust.
+Python, Tcl/Tk, and Gitweb. Linux uses musl's built-in iconv for checkout
+encoding. Both build Git's Rust static library with the
+channel pinned in `rust-toolchain.toml`. macOS uses rustup and the Linux
+builder includes Cargo and both musl targets.
 
 ```sh
 make build TARGET=aarch64-apple-darwin   # fetch, compile, and package into out/
 make build TARGET=x86_64-unknown-linux-musl   # or aarch64-unknown-linux-musl; needs Docker
 make verify TARGET=...            # checksums, manifest, archive contents, runtime test
+make verify-cow COW_TEST_ROOT=...  # native CoW parity on a mounted APFS or XFS volume
 make fetch                        # download and verify the trimmed Git source into src/
 make package TARGET=...           # archive and manifest from an existing dist/<target>
 make lint                         # shell syntax, sources.lock.json, release audit
@@ -25,8 +29,9 @@ URLs, and digests are written; `scripts/source-lock.sh` reads it with `jaq` for
 remotes must fail naming the missing remote helper. SSH-only transport is a
 product decision: never reintroduce libcurl or a TLS stack to regain HTTPS.
 
-To upgrade Git, update its entry in `sources.lock.json`, then verify with
-`make build TARGET=aarch64-apple-darwin` and a Linux target.
+To upgrade Git, follow C5 in [docs/roadmap.md](docs/roadmap.md). Rebase the
+worktree patch against the new source pin, build and verify all three targets,
+and run native CoW parity on APFS and reflink-enabled XFS.
 
 `test/runtime.sh` also exercises bare-remote clone/push/fetch/merge/rebase
 and submodule add/update/status; `make verify` reruns it against each

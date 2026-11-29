@@ -27,6 +27,7 @@ tar -xJf "$archive" -C "$work_dir/unpack"
 test -f "$staged_dir/Makefile"
 patch -d "$staged_dir" -p1 < "$repo_root/patches/owned-help.patch"
 patch -d "$staged_dir" -p1 < "$repo_root/patches/runtime-prefix-realpath.patch"
+patch -F 0 -d "$staged_dir" -p1 < "$repo_root/patches/worktree-cow.patch"
 
 # These headers are the only build metadata normally generated from the
 # Documentation tree. Generate them while the complete release archive is
@@ -112,8 +113,6 @@ done
 rm -rf "$staged_dir/.depend"
 
 rm -f \
-    "$staged_dir/Cargo.toml" \
-    "$staged_dir/build.rs" \
     "$staged_dir/daemon.c" \
     "$staged_dir/git-curl-compat.h" \
     "$staged_dir/http-backend.c" \
