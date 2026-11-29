@@ -8,14 +8,18 @@ C1–C3 delivered verified CoW worktrees. C4 remains waived, including the
 quiet-host APFS performance rerun. C5 requires archive and native
 filesystem qualification for every release and Git upgrade.
 
-Publication and rollout are open. The newest published prerelease,
-`release-eb59d7194a243c5ccaeca0e8dff58031527dfaf3`, predates CoW. The
-`joshuarli/usr` Git installer lock still pins that release. The Claude
-Code `worktree-create` hook passes a nonexistent lane path to Git when
-creating a fresh lane. The APFS lifecycle measurement in the follow-up
-implementation commit found that CoW cut checkout allocation by about
-96% for the sampled lane. Generated Cargo output dominated allocation
-after building and testing.
+Git 2.56.0 with verified CoW is published. All three downloaded archives
+passed native parity and hardening. The `joshuarli/usr` installer pins these
+assets and its Claude Code worktree hook enables CoW with the managed Git.
+The installed hook passed creation, edit isolation, opt-out, and cleanup
+checks on Sentry (APFS) and Threadripper (reflink-enabled XFS).
+[Prerelease](https://github.com/laputa-systems/git-build/releases/tag/release-877cea1c2c661769bdad708d83bcb2531b4d54ad) ·
+[Consumer pin](https://github.com/joshuarli/usr/commit/ffcd6503d1f258cd2e17cb3d190a4a84c12cc785)
+
+The APFS lifecycle measurement in the follow-up implementation commit
+found that CoW cut checkout allocation by about 96% for the sampled
+lane. Generated Cargo output dominated allocation after building and
+testing.
 
 ## Sequence
 
@@ -141,10 +145,10 @@ with `reflink=1` on Linux. Linux requires `xfsprogs` and mount privileges.
    qualified release and asset digests. Install the pinned Git through
    `sh sync tools git` in `usr` and verify the binary resolved by the
    agent harness.
-3. Enable `worktree.cow` only after the harness has the qualified binary.
-   Exercise its normal create and cleanup paths on a supported filesystem.
-   Check that the destination is absent before creation and that
-   Trace2 reports verified clones.
+3. Exercise the harness create and cleanup paths with the installed Git
+   on a supported filesystem. Check that the destination is absent before
+   creation and that Trace2 reports verified clones. Repeat with
+   `worktree.cow=false` to check the opt-out.
 
 ## Evidence
 
