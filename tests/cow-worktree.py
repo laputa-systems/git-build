@@ -382,6 +382,8 @@ def check_hardening(object_format: str, case: str) -> None:
     if case == "mutate":
         tree[path.name] = (stat.S_IFREG | 0o644, b"mutated donor\n")
         assert counts["verification_rejected"] == 1, counts
+    elif case == "restore":
+        assert counts["verification_rejected"] == 1, counts
     elif case == "symlink":
         assert path.is_symlink()
         tree[path.name] = (path.lstat().st_mode, "../unrelated")
@@ -412,6 +414,6 @@ def check_hardening(object_format: str, case: str) -> None:
 os.umask(0o022)
 for fmt in ("sha1", "sha256"):
     check_parity(fmt)
-    for case in ("mutate", "symlink", "fail", "filter") + (("add",) if macos else ()):
+    for case in ("mutate", "symlink", "fail", "filter") + (("add", "restore") if macos else ()):
         check_hardening(fmt, case)
 print("native CoW parity and hardening passed for SHA-1 and SHA-256")

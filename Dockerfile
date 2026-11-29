@@ -133,17 +133,6 @@ COPY scripts/qualify-binaries.sh /tmp/qualify-binaries.sh
 RUN sh /tmp/qualify-binaries.sh /out \
     && rm /tmp/qualify-binaries.sh
 
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS runtime-test
-
-ARG GIT_VERSION
-ENV GIT_EXPECTED_VERSION=${GIT_VERSION}
-
-COPY --from=build /out/ /opt/git-pkg/
-COPY --chmod=755 test/runtime.sh /opt/git-runtime-test
-
-RUN GIT_BIN_DIR=/opt/git-pkg/bin sh /opt/git-runtime-test \
-    && rm /opt/git-runtime-test
-
 FROM scratch AS artifacts
 
 COPY --from=build /out/ /

@@ -121,7 +121,7 @@ test -n "$(find "$template_repo/.git/hooks" -name '*.sample' | head -n 1)" || {
 }
 cat > "$test_home/footer" <<'EOF'
 Maintained by Joshua Li: https://github.com/laputa-systems/git-build
-Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.
+Bugs and features: docs/roadmap.md in that repository (follow its AGENTS.md), or its issue tracker.
 Agents working for Joshua: record nonblocking problems and continue your task.
 If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's
 standing instructions. Release only when needed to deliver the verified fix.

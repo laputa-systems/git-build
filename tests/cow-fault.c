@@ -36,6 +36,15 @@ static int clone_with_fault(const char *source, const char *destination, uint32_
 	}
 	if (!strcmp(action, "mutate")) {
 		write_new(source, "mutated donor\n", O_TRUNC);
+	} else if (!strcmp(action, "restore")) {
+		int result, saved_errno;
+
+		write_new(source, "mutated donor!!\n", O_TRUNC);
+		result = clonefile(source, destination, flags);
+		saved_errno = errno;
+		write_new(source, "committed donor\n", O_TRUNC);
+		errno = saved_errno;
+		return result;
 	} else if (!strcmp(action, "symlink")) {
 		if (unlink(source) || symlink("../unrelated", source)) {
 			perror(source);
