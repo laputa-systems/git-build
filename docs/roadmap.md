@@ -4,14 +4,11 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-C1–C3 are implemented. All three release archives pass verification, and
-native parity passes on APFS and XFS. C5 documents the patch and parity checks
-for future upgrades. The implementation commit records five paired C4 rounds
-per repository on each filesystem. CoW used less space and CPU time than
-Twig in all four comparisons. The XFS rerun passed the quiet-host checks
-before and after three paired rounds per repository. CoW used less space
-and took less time to create both worktrees than Twig. The remaining C4
-gate is the quiet-host elapsed-time rerun on APFS.
+C1–C5 are closed. All three release archives passed verification, and native
+parity passed on APFS and XFS. C5 defines the build, archive, and native parity
+checks for future upgrades. C4 measurements are recorded in the implementation
+and XFS qualification commits. The owner waived the C4 performance gates,
+including the quiet-host APFS rerun.
 
 ## Sequence
 
@@ -93,6 +90,11 @@ Done when C2 passes on APFS and XFS, `git worktree add` without `--cow` behaves 
 Rerun the [Evidence](#evidence) benchmark on APFS and on an XFS loop image. Compare stock `git worktree add`, `git-twig new` at the pinned revision, and `git worktree add --cow`. Report added space, creation time, and first `git status` time as medians of at least 3 paired rounds on a quiet host.
 
 Done when `--cow` adds no more space than twig and creates worktrees no slower than twig. The port is expected to be faster, because twig spends about half its time hashing through subprocesses. Record the result in the commit that lands C3.
+
+The owner waived these gates for this campaign. Commit `f968eee` records five
+paired rounds per repository on APFS and XFS under load. Commit `fe4b072`
+records the three-round quiet-host XFS qualification. The APFS measurements
+describe performance under load.
 
 ### C5 Carry the patch through Git upgrades
 
