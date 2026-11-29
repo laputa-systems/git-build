@@ -22,6 +22,13 @@ found that CoW cut checkout allocation by about 96% for the sampled
 lane. Generated Cargo output dominated allocation after building and
 testing.
 
+The project is in maintenance mode after release `877cea1`. The recorded
+ctrs lane lifecycle used 17.63 MiB for an ordinary checkout and 0.67 MiB
+for a CoW checkout; build and tests added 138.98 MiB, with 32 KiB residual
+after cleanup. Generated build output is now the dominant storage cost,
+not tracked-checkout duplication. Investigate build and cache lifecycles
+in consumers' build tooling, separately from Git's tracked-file contract.
+
 ## Sequence
 
 1. C1 Build with upstream Rust.
