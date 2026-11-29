@@ -8,8 +8,10 @@ C1–C3 are implemented. All three release archives pass verification, and
 native parity passes on APFS and XFS. C5 documents the patch and parity checks
 for future upgrades. The implementation commit records five paired C4 rounds
 per repository on each filesystem. CoW used less space and CPU time than
-Twig in all four comparisons. Both hosts exceeded the quiet-host gate.
-Next item is the C4 quiet-host elapsed-time rerun on APFS and XFS.
+Twig in all four comparisons. The XFS rerun passed the quiet-host checks
+before and after three paired rounds per repository. CoW used less space
+and took less time to create both worktrees than Twig. The remaining C4
+gate is the quiet-host elapsed-time rerun on APFS.
 
 ## Sequence
 
