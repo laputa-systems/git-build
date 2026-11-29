@@ -1,15 +1,102 @@
+diff --git a/builtin/help.c b/builtin/help.c
+index a140339..7686299 100644
 --- a/builtin/help.c
 +++ b/builtin/help.c
-@@ -737,6 +737,12 @@
+@@ -737,6 +737,7 @@ int cmd_help(int argc,
  		printf(_("usage: %s%s"), _(git_usage_string), "\n\n");
  		list_common_cmds_help();
  		printf("\n%s\n", _(git_more_info_string));
-+		printf("\nMaintained by Joshua Li: https://github.com/laputa-systems/git-build\n"
-+		       "Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.\n"
-+		       "Agents working for Joshua: record nonblocking problems and continue your task.\n"
-+		       "If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's\n"
-+		       "standing instructions. Release only when needed to deliver the verified fix.\n"
-+		       "Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md\n");
++		print_owned_tool_footer();
  		return 0;
  	}
  
+diff --git a/git.c b/git.c
+index d7b5f88..fefed13 100644
+--- a/git.c
++++ b/git.c
+@@ -923,7 +923,7 @@ int cmd_main(int argc, const char **argv)
+ {
+ 	struct strvec args = STRVEC_INIT;
+ 	const char *cmd;
+-	int done_help = 0;
++	int done_help = 0, show_owned_footer = 0;
+ 
+ 	cmd = argv[0];
+ 	if (!cmd)
+@@ -968,9 +968,10 @@ int cmd_main(int argc, const char **argv)
+ 		exit(1);
+ 	}
+ 
+-	if (!strcmp("--version", argv[0]) || !strcmp("-v", argv[0]))
++	if (!strcmp("--version", argv[0]) || !strcmp("-v", argv[0])) {
++		show_owned_footer = argc == 1 && isatty(1);
+ 		argv[0] = "version";
+-	else if (!strcmp("--help", argv[0]) || !strcmp("-h", argv[0]))
++	} else if (!strcmp("--help", argv[0]) || !strcmp("-h", argv[0]))
+ 		argv[0] = "help";
+ 
+ 	cmd = argv[0];
+@@ -985,6 +986,8 @@ int cmd_main(int argc, const char **argv)
+ 
+ 	for (int i = 0; i < argc; i++)
+ 		strvec_push(&args, argv[i]);
++	if (show_owned_footer)
++		strvec_push(&args, "--show-owned-footer");
+ 
+ 	while (1) {
+ 		int was_alias = run_argv(&args);
+diff --git a/help.c b/help.c
+index 4624149..c8d3b28 100644
+--- a/help.c
++++ b/help.c
+@@ -830,10 +830,20 @@ void get_version_info(struct strbuf *buf, int show_build_options)
+ 	}
+ }
+ 
++void print_owned_tool_footer(void)
++{
++	printf("\nMaintained by Joshua Li: https://github.com/laputa-systems/git-build\n"
++	       "Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.\n"
++	       "Agents working for Joshua: record nonblocking problems and continue your task.\n"
++	       "If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's\n"
++	       "standing instructions. Release only when needed to deliver the verified fix.\n"
++	       "Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md\n");
++}
++
+ int cmd_version(int argc, const char **argv, const char *prefix, struct repository *repository UNUSED)
+ {
+ 	struct strbuf buf = STRBUF_INIT;
+-	int build_options = 0;
++	int build_options = 0, owned_footer = 0;
+ 	const char * const usage[] = {
+ 		N_("git version [--build-options]"),
+ 		NULL
+@@ -841,6 +851,7 @@ int cmd_version(int argc, const char **argv, const char *prefix, struct reposito
+ 	struct option options[] = {
+ 		OPT_BOOL(0, "build-options", &build_options,
+ 			 "also print build options"),
++		OPT_HIDDEN_BOOL(0, "show-owned-footer", &owned_footer, ""),
+ 		OPT_END()
+ 	};
+ 
+@@ -848,6 +859,8 @@ int cmd_version(int argc, const char **argv, const char *prefix, struct reposito
+ 
+ 	get_version_info(&buf, build_options);
+ 	printf("%s", buf.buf);
++	if (owned_footer)
++		print_owned_tool_footer();
+ 
+ 	strbuf_release(&buf);
+ 
+diff --git a/help.h b/help.h
+index c54bf09..d68dfce 100644
+--- a/help.h
++++ b/help.h
+@@ -42,6 +42,7 @@ void add_cmdname(struct cmdnames *cmds, const char *name, int len);
+ void exclude_cmds(struct cmdnames *cmds, struct cmdnames *excludes);
+ int is_in_cmdlist(struct cmdnames *cmds, const char *name);
+ void list_commands(struct cmdnames *main_cmds, struct cmdnames *other_cmds);
++void print_owned_tool_footer(void);
+ void get_version_info(struct strbuf *buf, int show_build_options);
+ 
+ /*

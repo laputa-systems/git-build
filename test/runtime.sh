@@ -6,10 +6,12 @@ bin_dir=$(CDPATH= cd -- "$bin_dir" && pwd -P)
 git="$bin_dir/git"
 prefix_dir=$(dirname "$bin_dir")
 exec_dir="$prefix_dir/libexec/git-core"
+script_path=$0
+case "$script_path" in /*) ;; *) script_path=$PWD/$script_path ;; esac
+script_dir=$(CDPATH='' cd "${script_path%/*}" && pwd -P)
 if [ -n "${GIT_EXPECTED_VERSION:-}" ]; then
     expected_version=$GIT_EXPECTED_VERSION
 else
-    script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
     expected_version=$(sh "$script_dir/../scripts/source-lock.sh" git version)
 fi
 
@@ -132,9 +134,9 @@ for flag in -h --help; do
     cmp "$test_home/footer" "$test_home/help-footer"
     test "$(grep -c -F 'Maintained by Joshua Li:' "$test_home/help")" = 1
 done
-for output in version commands completion; do
+python3 -I "$script_dir/../tests/owned-version.py" "$git" "$expected_version" "$test_home/footer"
+for output in commands completion; do
     case "$output" in
-        version) "$git" --version > "$test_home/$output" ;;
         commands) "$git" --list-cmds=main > "$test_home/$output" ;;
         completion) "$git" help --config-for-completion > "$test_home/$output" ;;
     esac

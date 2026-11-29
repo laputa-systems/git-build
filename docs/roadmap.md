@@ -12,7 +12,8 @@ Git 2.56.0 with verified CoW is published. All three downloaded archives
 passed native parity and hardening. The `joshuarli/usr` installer pins these
 assets and its Claude Code worktree hook enables CoW with the managed Git.
 The installed hook passed creation, edit isolation, opt-out, and cleanup
-checks on Sentry (APFS) and Threadripper (reflink-enabled XFS).
+checks on Sentry and m1-max (APFS) and Threadripper (reflink-enabled XFS).
+Lisa passed the same checks with ordinary checkout on its root filesystem.
 [Prerelease](https://github.com/laputa-systems/git-build/releases/tag/release-877cea1c2c661769bdad708d83bcb2531b4d54ad) ·
 [Consumer pin](https://github.com/joshuarli/usr/commit/ffcd6503d1f258cd2e17cb3d190a4a84c12cc785)
 

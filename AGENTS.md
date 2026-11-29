@@ -20,7 +20,7 @@ make package TARGET=...           # archive and manifest from an existing dist/<
 make lint                         # shell syntax, sources.lock.json, release audit
 make clean
 sh scripts/qualify-binaries.sh dist/aarch64-apple-darwin
-sh test/runtime.sh                # needs GIT_BIN_DIR=<prefix>/bin
+sh test/runtime.sh                # needs Python 3 and GIT_BIN_DIR=<prefix>/bin
 ```
 
 Invariants: `sources.lock.json` is the only place the Git and zlib versions,

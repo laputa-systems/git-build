@@ -48,3 +48,8 @@ Targets: `aarch64-apple-darwin`, `aarch64-unknown-linux-musl`,
 `git-<version>-<target>.manifest.json` beside it with the schema version,
 product, version, target, source revision, `sources.lock.json` digest,
 upstream archive digest, dirty flag, and toolchain.
+
+
+Interactive `git -v` and `git --version` show the maintainer footer.
+Redirected version output and the `git version` command keep Git's
+machine-readable output.
