@@ -14,7 +14,7 @@ builder includes Cargo and both musl targets.
 make build TARGET=aarch64-apple-darwin   # fetch, compile, and package into out/
 make build TARGET=x86_64-unknown-linux-musl   # or aarch64-unknown-linux-musl; needs Docker
 make verify TARGET=...            # checksums, manifest, archive contents, runtime test
-make verify-cow COW_TEST_ROOT=...  # native CoW parity on a mounted APFS or XFS volume
+make verify-cow TARGET=... COW_TEST_ROOT=...  # archive verification and native CoW parity
 make fetch                        # download and verify the trimmed Git source into src/
 make package TARGET=...           # archive and manifest from an existing dist/<target>
 make lint                         # shell syntax, sources.lock.json, release audit
@@ -31,7 +31,7 @@ product decision: never reintroduce libcurl or a TLS stack to regain HTTPS.
 
 To upgrade Git, follow C5 in [docs/roadmap.md](docs/roadmap.md). Rebase the
 worktree patch against the new source pin, build and verify all three targets,
-and run native CoW parity on APFS and reflink-enabled XFS.
+and run native CoW parity on APFS and reflink-enabled XFS using the extracted archives.
 
 `test/runtime.sh` also exercises bare-remote clone/push/fetch/merge/rebase
 and submodule add/update/status; `make verify` reruns it against each

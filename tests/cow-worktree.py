@@ -23,9 +23,10 @@ macos = sys.platform == "darwin"
 def run(
     *args: str | bytes | Path, ok: bool = True,
     extra_env: Mapping[str, str] | None = None,
+    input_bytes: bytes | None = None,
 ) -> bytes:
     result = subprocess.run(
-        args, env=env | dict(extra_env or {}), capture_output=True, check=False,
+        args, env=env | dict(extra_env or {}), capture_output=True, check=False, timeout=60, input=input_bytes,
     )
     assert (result.returncode == 0) == ok, (args, result.stderr.decode(errors="replace"))
     return result.stdout
@@ -226,6 +227,23 @@ def check_parity(object_format: str) -> None:
            extra_env={"GIT_TRACE2_EVENT": str(trace)})
     assert inventory(disabled) == stock_inventory
     assert not trace_counts(trace, "worktree-cow")
+    for label, options in (
+        ("no-checkout", ("--no-checkout", "--detach")),
+        ("orphan", ("--orphan", "-b", "unborn")),
+    ):
+        empty = base / label
+        trace = base / f"{label}.json"
+        source("worktree", "add", *options, empty,
+               extra_env={"GIT_TRACE2_EVENT": str(trace)})
+        assert inventory(empty) == {}, label
+        assert not trace_counts(trace, "worktree-cow"), label
+        assert not run(git, "-C", empty, "ls-files"), label
+        if label == "orphan":
+            assert run(git, "-C", empty, "symbolic-ref", "HEAD") == b"refs/heads/unborn\n"
+            run(git, "-C", empty, "rev-parse", "--verify", "HEAD", ok=False)
+        else:
+            assert run(git, "-C", empty, "rev-parse", "HEAD") == source("rev-parse", "HEAD")
+
     source("config", "--unset", "worktree.cow")
 
     if macos:
@@ -252,7 +270,7 @@ def check_parity(object_format: str) -> None:
         source("worktree", "add", "--cow", "--detach", fallback, "HEAD",
                extra_env=dict(extra_env or {}) | {"GIT_TRACE2_EVENT": str(trace)})
         assert inventory(fallback) == inventory(stock_path), label
-        assert not trace_counts(trace, "worktree-cow"), label
+        assert trace_counts(trace, "worktree-cow") == {"compatibility_fallback": 1}, label
 
     compare_fallback("explicit-git-dir", {"GIT_DIR": str(src / ".git")})
     source("replace", "HEAD:dirty", "HEAD:staged")
@@ -266,6 +284,18 @@ def check_parity(object_format: str) -> None:
     compare_fallback("sparse")
     source("sparse-checkout", "disable")
 
+    unique_blob = source("hash-object", "-w", "untracked").strip()
+    unique_tree = run(git, "-C", src, "mktree",
+                      input_bytes=b"100644 blob " + unique_blob + b"\tunique\n").strip()
+    unique_commit = source("commit-tree", unique_tree, "-m", "no matching donor")
+    trace = base / "no-donor.json"
+    no_donor = base / "no-donor"
+    source("worktree", "add", "--cow", "--detach", no_donor, unique_commit.strip(),
+           extra_env={"GIT_TRACE2_EVENT": str(trace)})
+    assert inventory(no_donor) == {"unique": (stat.S_IFREG | 0o644, b"foreign\n")}
+    assert trace_counts(trace, "worktree-cow") == {"no_usable_donor": 1}
+    source("worktree", "remove", no_donor)
+
     source("config", "uploadpack.allowFilter", "true")
     partial = base / "partial"
     run(git, "clone", "--no-checkout", "--filter=blob:none", src.as_uri(), partial)
@@ -273,7 +303,7 @@ def check_parity(object_format: str) -> None:
     missing = base / "promisor"
     run(git, "-C", partial, "worktree", "add", "--cow", "--detach", missing, "HEAD",
         extra_env={"GIT_TRACE2_EVENT": str(trace)})
-    assert not trace_counts(trace, "worktree-cow")
+    assert trace_counts(trace, "worktree-cow") == {"compatibility_fallback": 1}
     run(git, "-C", partial, "reset", "--hard", "HEAD")
     assert inventory(missing) == inventory(partial)
 
@@ -285,6 +315,103 @@ def check_parity(object_format: str) -> None:
     assert trace_counts(trace, "worktree-cow").get("verified", 0) >= 3
 
 
+def check_hardening(object_format: str, case: str) -> None:
+    base = root / object_format / case
+    src, stock, cow = (base / name for name in ("source", "stock", "cow"))
+    trace = base / "trace.json"
+    extra_env = {"GIT_TRACE2_EVENT": str(trace)}
+    prefix = (git,)
+    tracked = "tree/tracked" if case == "add" else "tree/leaf"
+    run(git, "init", f"--object-format={object_format}", src)
+
+    def source(*args: str | Path, ok: bool = True) -> bytes:
+        return run(git, "-C", src, *args, ok=ok)
+
+    (src / "tree").mkdir()
+    path = src / tracked
+    path.write_bytes(b"committed donor\n")
+    (src / "retain").write_bytes(b"tracked sibling\n")
+    if case == "filter":
+        (src / ".gitattributes").write_text(f"{tracked} filter=required\n")
+    source("add", ".")
+    source("-c", "user.name=CoW Test", "-c", "user.email=cow@example.test",
+           "commit", "-qm", case)
+    if case == "filter":
+        source("config", "filter.required.required", "true")
+        source("config", "filter.required.clean", "sed s/^smudged://")
+        source("config", "filter.required.smudge",
+               'printf x >> "$COW_TEST_FILTER_LOG"; printf "smudged:"; cat')
+        extra_env["COW_TEST_FILTER_LOG"] = str(base / "cow-filter.log")
+
+    run(git, "-C", src, "worktree", "add", "--detach", stock,
+        extra_env={"COW_TEST_FILTER_LOG": str(base / "stock-filter.log")})
+    expected = inventory(stock)
+    source("worktree", "remove", stock)
+    unrelated = base / "unrelated"
+    unrelated.write_bytes(b"unrelated sibling\n")
+    (src / "unrelated").write_bytes(b"untracked donor file\n")
+    if case != "add":
+        (src / "tree" / "untracked").touch()
+    original = inventory(src)
+    donor_index = (src / ".git/index").read_bytes()
+
+    if macos and case != "filter":
+        marker = base / "injected"
+        extra_env.update(
+            DYLD_INSERT_LIBRARIES=str(root / "fault.dylib"),
+            COW_TEST_ACTION=case,
+            COW_TEST_MARKER=str(marker),
+            COW_TEST_PATH=str(path.parent if case == "add" else path),
+        )
+    elif case == "mutate":
+        path.write_bytes(b"mutated donor\n")
+    elif case == "symlink":
+        path.unlink()
+        path.symlink_to("../unrelated")
+    elif case == "fail":
+        prefix = (str(root / "fault"), git)
+
+    run(*prefix, "-C", src, "worktree", "add", "--cow", "--detach", cow,
+        extra_env=extra_env)
+    counts = trace_counts(trace, "worktree-cow")
+    assert inventory(cow) == expected, (case, counts)
+    if macos and case != "filter":
+        assert marker.read_text() == case
+    tree = original["tree"][1]
+    assert isinstance(tree, dict)
+    if case == "mutate":
+        tree[path.name] = (stat.S_IFREG | 0o644, b"mutated donor\n")
+        assert counts["verification_rejected"] == 1, counts
+    elif case == "symlink":
+        assert path.is_symlink()
+        tree[path.name] = (path.lstat().st_mode, "../unrelated")
+        assert counts["clone_rejected"] + counts["verification_rejected"] == 1, counts
+    elif case == "add":
+        tree["foreign"] = (stat.S_IFREG | 0o600, b"donor only\n")
+        assert counts["directories"] == 0, counts
+    elif case == "fail":
+        assert counts["clone_rejected"] == (1 if macos else 2), counts
+        assert counts["verified"] == (1 if macos else 0), counts
+    elif case == "filter":
+        assert counts["filter_fallback"] == 1, counts
+        assert (cow / tracked).read_bytes() == b"smudged:committed donor\n"
+        assert (base / "cow-filter.log").read_bytes() == (base / "stock-filter.log").read_bytes() == b"x"
+        source("config", "filter.required.smudge", "false")
+        registered = source("worktree", "list", "--porcelain")
+        for option in ("--no-cow", "--cow"):
+            failed = base / f"failed{option}"
+            source("worktree", "add", option, "--detach", failed, ok=False)
+            assert not failed.exists()
+            assert source("worktree", "list", "--porcelain") == registered
+    assert counts["verified"] > 0 or (not macos and case == "fail"), counts
+    assert inventory(src) == original, case
+    assert (src / ".git/index").read_bytes() == donor_index, case
+    assert unrelated.read_bytes() == b"unrelated sibling\n", case
+
+
+os.umask(0o022)
 for fmt in ("sha1", "sha256"):
     check_parity(fmt)
-print("native CoW checkout matches stock Git for SHA-1 and SHA-256")
+    for case in ("mutate", "symlink", "fail", "filter") + (("add",) if macos else ()):
+        check_hardening(fmt, case)
+print("native CoW parity and hardening passed for SHA-1 and SHA-256")

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Local audit for .github/workflows/release.yml: asserts the 12 release
+# Local audit for .github/workflows/release.yml: asserts the release
 # properties the prerelease workflow must hold. Fails closed on the first
 # missing property.
 # Usage: sh scripts/audit-release.sh
@@ -93,4 +93,21 @@ create_line=$(grep -n "gh release create" "$file" | cut -d: -f1)
 test "$inventory_line" -lt "$create_line" || { echo "audit 12: inventory runs after publication" >&2; exit 1; }
 check "12 no partial releases"
 
-echo "audited $workflow: 12/12 properties hold"
+jaq --from yaml -e '
+    .jobs.preflight.steps as $steps
+    | ($steps | map(.run == "sh .github/workflows/scripts/require-green-ci.sh") | index(true)) as $gate
+    | $gate != null and any($steps[:$gate][];
+        (.uses // "" | startswith("actions/checkout@"))
+        and .with.ref == "${{ github.sha }}"
+        and .with["persist-credentials"] == false)' "$file" >/dev/null
+check "13 preflight checks out the triggering SHA before checking CI"
+
+jaq --from yaml -e '
+    .jobs.build.steps as $steps
+    | ($steps | map((.uses // "") | startswith("actions/upload-artifact@")) | index(true)) as $upload
+    | $upload != null and any($steps[:$upload][];
+        .run == "python3 scripts/verify-cow-on-volume.py --install-xfs"
+        and .if == null and .["continue-on-error"] == null)' "$file" >/dev/null
+check "14 each archive passes native CoW parity before upload"
+
+echo "audited $workflow: $pass properties hold"

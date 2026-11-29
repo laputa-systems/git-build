@@ -3,10 +3,10 @@ set -eu
 
 # Verify one target's packaged release assets: checksums, manifest, archive
 # contents, then qualification and the runtime test on the extracted tree.
-# Usage: sh scripts/verify-archive.sh <out_dir> <triple>
+# Usage: sh scripts/verify-archive.sh <out_dir> <triple> [native-cow-root]
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: sh scripts/verify-archive.sh <out_dir> <triple>" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ -z "$3" ]; }; then
+    echo "usage: sh scripts/verify-archive.sh <out_dir> <triple> [native-cow-root]" >&2
     exit 1
 fi
 
@@ -81,5 +81,9 @@ GIT_QUALIFY_SCRIPT="$script_dir/qualify-binaries.sh" \
     sh "$script_dir/../test/runtime.sh"
 
 sh "$repo_root/tests/relocatable-layout.sh" "$work_dir"
+
+if [ "$#" -eq 3 ]; then
+    sh "$repo_root/tests/cow-worktree.sh" "$work_dir/bin/git" "$3"
+fi
 
 printf 'Verified %s\n' "$archive"

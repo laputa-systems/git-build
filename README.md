@@ -22,6 +22,11 @@ destination that does not exist. Git checks out files normally when they
 cannot be shared, including on other filesystems.
 Set `git config --global worktree.cow true` to use CoW by default. Pass
 `--no-cow` to use the ordinary checkout for one worktree.
+
+To diagnose fallback, set `GIT_TRACE2_EVENT` to an absolute log path and
+`GIT_TRACE2_EVENT_NESTING=10`. Inspect the `worktree-cow` events. They report unsupported filesystems,
+missing donors, compatibility fallback, and totals for verified clones,
+clone rejections, verification rejections, and custom filters.
 Verified clones retain the donor's modification time. A new native CoW
 checkout uses Git's compressed index format unless an index version is set.
 

@@ -111,10 +111,16 @@ index 78e69bd..e6a996b 100644
  				die(_("Could not reset index file to revision '%s'."), rev);
  			free(ref);
 diff --git a/builtin/worktree.c b/builtin/worktree.c
-index 77ecd0f..2279ad4 100644
+index 77ecd0f..96dba2e 100644
 --- a/builtin/worktree.c
 +++ b/builtin/worktree.c
-@@ -29,7 +29,7 @@
+@@ -24,12 +24,13 @@
+ #include "hook.h"
+ #include "sigchain.h"
+ #include "submodule.h"
++#include "trace2.h"
+ #include "utf8.h"
+ #include "worktree.h"
  #include "quote.h"
  
  #define BUILTIN_WORKTREE_ADD_USAGE \
@@ -123,7 +129,7 @@ index 77ecd0f..2279ad4 100644
  	   "                 [--orphan] [(-b | -B) <new-branch>] <path> [<commit-ish>]")
  
  #define BUILTIN_WORKTREE_LIST_USAGE \
-@@ -121,6 +121,7 @@ struct add_opts {
+@@ -121,6 +122,7 @@ struct add_opts {
  	int detach;
  	int quiet;
  	int checkout;
@@ -131,7 +137,7 @@ index 77ecd0f..2279ad4 100644
  	int orphan;
  	int relative_paths;
  	const char *keep_locked;
-@@ -130,6 +131,7 @@ static int show_only;
+@@ -130,6 +132,7 @@ static int show_only;
  static int verbose;
  static int guess_remote;
  static int use_relative_paths;
@@ -139,7 +145,7 @@ index 77ecd0f..2279ad4 100644
  static timestamp_t expire;
  
  static int git_worktree_config(const char *var, const char *value,
-@@ -138,6 +140,9 @@ static int git_worktree_config(const char *var, const char *value,
+@@ -138,6 +141,9 @@ static int git_worktree_config(const char *var, const char *value,
  	if (!strcmp(var, "worktree.guessremote")) {
  		guess_remote = git_config_bool(var, value);
  		return 0;
@@ -149,19 +155,22 @@ index 77ecd0f..2279ad4 100644
  	} else if (!strcmp(var, "worktree.userelativepaths")) {
  		use_relative_paths = git_config_bool(var, value);
  		return 0;
-@@ -400,6 +405,11 @@ static int checkout_worktree(const struct add_opts *opts,
+@@ -400,6 +406,14 @@ static int checkout_worktree(const struct add_opts *opts,
  	struct child_process cp = CHILD_PROCESS_INIT;
  	cp.git_cmd = 1;
  	strvec_pushl(&cp.args, "reset", "--hard", "--no-recurse-submodules", NULL);
-+	if (opts->cow && !opts->orphan &&
-+	    !getenv(GIT_DIR_ENVIRONMENT) && !getenv(GIT_WORK_TREE_ENVIRONMENT) &&
-+	    !getenv(INDEX_ENVIRONMENT) && !getenv(DB_ENVIRONMENT) &&
-+	    !getenv(GIT_COMMON_DIR_ENVIRONMENT))
-+		strvec_push(&cp.args, "--worktree-cow");
++	if (opts->cow && !opts->orphan) {
++		if (getenv(GIT_DIR_ENVIRONMENT) || getenv(GIT_WORK_TREE_ENVIRONMENT) ||
++		    getenv(INDEX_ENVIRONMENT) || getenv(DB_ENVIRONMENT) ||
++		    getenv(GIT_COMMON_DIR_ENVIRONMENT))
++			trace2_data_intmax("worktree-cow", the_repository, "compatibility_fallback", 1);
++		else
++			strvec_push(&cp.args, "--worktree-cow");
++	}
  	if (opts->quiet)
  		strvec_push(&cp.args, "--quiet");
  	strvec_pushv(&cp.env, child_env->v);
-@@ -529,6 +539,11 @@ static int add_worktree(const char *path, const char *refname,
+@@ -529,6 +543,11 @@ static int add_worktree(const char *path, const char *refname,
  	else
  		write_file(sb.buf, _("initializing"));
  
@@ -173,7 +182,7 @@ index 77ecd0f..2279ad4 100644
  	strbuf_addf(&sb_git, "%s/.git", path);
  	if (safe_create_leading_directories_const(the_repository, sb_git.buf))
  		die_errno(_("could not create leading directories of '%s'"),
-@@ -843,6 +858,7 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -843,6 +862,7 @@ static int add(int ac, const char **av, const char *prefix,
  		OPT_BOOL(0, "orphan", &opts.orphan, N_("create unborn branch")),
  		OPT_BOOL('d', "detach", &opts.detach, N_("detach HEAD at named commit")),
  		OPT_BOOL(0, "checkout", &opts.checkout, N_("populate the new working tree")),
@@ -181,7 +190,7 @@ index 77ecd0f..2279ad4 100644
  		OPT_BOOL(0, "lock", &keep_locked, N_("keep the new working tree locked")),
  		OPT_STRING(0, "reason", &lock_reason, N_("string"),
  			   N_("reason for locking")),
-@@ -860,6 +876,7 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -860,6 +880,7 @@ static int add(int ac, const char **av, const char *prefix,
  
  	memset(&opts, 0, sizeof(opts));
  	opts.checkout = 1;
@@ -189,7 +198,7 @@ index 77ecd0f..2279ad4 100644
  	opts.relative_paths = use_relative_paths;
  	ac = parse_options(ac, av, prefix, options, git_worktree_add_usage, 0);
  	if (!!opts.detach + !!new_branch + !!new_branch_force > 1)
-@@ -887,6 +904,17 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -887,6 +908,17 @@ static int add(int ac, const char **av, const char *prefix,
  		usage_with_options(git_worktree_add_usage, options);
  
  	path = prefix_filename(prefix, av[0]);
@@ -562,7 +571,7 @@ index 0000000..b2085de
 +    }
 +}
 diff --git a/unpack-trees.c b/unpack-trees.c
-index 1802809..c3a4823 100644
+index 1802809..1a3b907 100644
 --- a/unpack-trees.c
 +++ b/unpack-trees.c
 @@ -31,6 +31,7 @@
@@ -578,7 +587,7 @@ index 1802809..c3a4823 100644
  			 struct index_state *index)
  {
 -	unsigned cnt = 0;
-+	unsigned cnt = 0, verified = 0;
++	unsigned cnt = 0, cow_results[COW_RESULT_COUNT] = { 0 };
 +	struct cow_file *clones = NULL;
  	int errs = 0;
  	struct progress *progress;
@@ -593,14 +602,22 @@ index 1802809..c3a4823 100644
  	if (repo_has_promisor_remote(the_repository))
  		/*
  		 * Prefetch the objects that are to be checked out in the loop
-@@ -495,12 +500,22 @@ static int check_updates(struct unpack_trees_options *o,
+@@ -490,17 +495,38 @@ static int check_updates(struct unpack_trees_options *o,
+ 
+ 		if (must_checkout(ce, NULL)) {
+ 			size_t last_pc_queue_size = pc_queue_size();
++			enum cow_checkout_result result = COW_NOT_CANDIDATE;
+ 
+ 			if (ce->ce_flags & CE_WT_REMOVE)
  				BUG("both update and delete flags are set on %s",
  				    ce->name);
  			ce->ce_flags &= ~CE_UPDATE;
 -			errs |= checkout_entry(ce, &state, NULL, NULL);
-+			if (worktree_cow_accept(clones, i, &state, ce))
-+				verified++;
-+			else
++			if (clones) {
++				result = worktree_cow_accept(clones, i, &state, ce);
++				cow_results[result]++;
++			}
++			if (result != COW_VERIFIED)
 +				errs |= checkout_entry(ce, &state, NULL, NULL);
  
  			if (last_pc_queue_size == pc_queue_size())
@@ -608,10 +625,18 @@ index 1802809..c3a4823 100644
  		}
  	}
 +	if (clones) {
-+		if (verified && !index->version && index->repo->settings.index_version < 0 &&
++		if (cow_results[COW_VERIFIED] && !index->version &&
++		    index->repo->settings.index_version < 0 &&
 +		    !getenv("GIT_INDEX_VERSION"))
 +			index->version = 4;
-+		trace2_data_intmax("worktree-cow", index->repo, "verified", verified);
++		trace2_data_intmax("worktree-cow", index->repo, "verified",
++				   cow_results[COW_VERIFIED]);
++		trace2_data_intmax("worktree-cow", index->repo, "clone_rejected",
++				   cow_results[COW_CLONE_REJECTED]);
++		trace2_data_intmax("worktree-cow", index->repo, "verification_rejected",
++				   cow_results[COW_VERIFICATION_REJECTED]);
++		trace2_data_intmax("worktree-cow", index->repo, "filter_fallback",
++				   cow_results[COW_FILTER_FALLBACK]);
 +		worktree_cow_release(clones);
 +	}
  	if (pc_workers > 1)
@@ -631,10 +656,10 @@ index 5867e26..5e2a90d 100644
  		     preserve_ignored,
 diff --git a/worktree-cow.c b/worktree-cow.c
 new file mode 100644
-index 0000000..f8d22d3
+index 0000000..18aa5b5
 --- /dev/null
 +++ b/worktree-cow.c
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,646 @@
 +/*
 + * MIT License
 + *
@@ -932,15 +957,23 @@ index 0000000..f8d22d3
 +	int fetch_if_missing = repo->fetch_if_missing;
 +	mode_t mask;
 +
-+	if (!supported_filesystem() || repo_config_values(repo)->apply_sparse_checkout ||
++	if (!supported_filesystem()) {
++		trace2_data_intmax("worktree-cow", repo, "unsupported_filesystem", 1);
++		return NULL;
++	}
++	if (repo_config_values(repo)->apply_sparse_checkout ||
 +	    file_exists(repo_get_graft_file(repo)) ||
 +	    refs_for_each_replace_ref(get_main_ref_store(repo), found_replace_ref, NULL) ||
-+	    requires_blob_fetch(index))
++	    requires_blob_fetch(index)) {
++		trace2_data_intmax("worktree-cow", repo, "compatibility_fallback", 1);
 +		return NULL;
++	}
 +
 +	repo->fetch_if_missing = 0;
 +	files = select_donor(index, repo_parse_tree_indirect(repo, commit), &donor);
 +	repo->fetch_if_missing = fetch_if_missing;
++	if (!files)
++		trace2_data_intmax("worktree-cow", repo, "no_usable_donor", 1);
 +	if (files) {
 +		mask = umask(0);
 +		umask(mask);
@@ -991,7 +1024,7 @@ index 0000000..f8d22d3
 +	       ca->crlf_action != CRLF_AUTO;
 +}
 +
-+static int verify_clone(const struct checkout *state, struct cache_entry *ce,
++static enum cow_checkout_result verify_clone(const struct checkout *state, struct cache_entry *ce,
 +			int fd, struct stat *st)
 +{
 +	struct conv_attrs ca;
@@ -1003,11 +1036,13 @@ index 0000000..f8d22d3
 +		goto close_file;
 +
 +	convert_attrs(state->istate, &ca, ce->name);
-+	if (ca.drv)
-+		goto close_file;
++	if (ca.drv) {
++		close(fd);
++		return COW_FILTER_FALLBACK;
++	}
 +	if (no_checkout_conversion(&ca))
 +		return !index_fd(state->istate, &oid, fd, st, OBJ_BLOB, NULL, 0) &&
-+		       oideq(&oid, &ce->oid);
++		       oideq(&oid, &ce->oid) ? COW_VERIFIED : COW_VERIFICATION_REJECTED;
 +
 +	if ((uintmax_t)st->st_size <= repo_settings_get_big_file_threshold(state->istate->repo)) {
 +		struct strbuf bytes = STRBUF_INIT;
@@ -1018,7 +1053,7 @@ index 0000000..f8d22d3
 +	}
 +close_file:
 +	close(fd);
-+	return accepted;
++	return accepted ? COW_VERIFIED : COW_VERIFICATION_REJECTED;
 +}
 +
 +static int verify_link(struct cache_entry *ce, struct stat *st)
@@ -1062,37 +1097,41 @@ index 0000000..f8d22d3
 +}
 +#endif
 +
-+int worktree_cow_accept(const struct cow_file *files, size_t pos,
++enum cow_checkout_result worktree_cow_accept(const struct cow_file *files, size_t pos,
 +			const struct checkout *state, struct cache_entry *ce)
 +{
 +	struct stat st;
-+	int accepted;
++	enum cow_checkout_result result = COW_VERIFICATION_REJECTED;
 +
-+	if (!files || !files[pos].cloned)
-+		return 0;
++	if (!files || !files[pos].name)
++		return COW_NOT_CANDIDATE;
++	if (!files[pos].cloned)
++		return COW_CLONE_REJECTED;
 +	if (has_symlink_leading_path(ce->name, ce_namelen(ce)))
-+		return 0;
++		return COW_VERIFICATION_REJECTED;
 +
 +	if (files[pos].symlink) {
-+		accepted = verify_link(ce, &st);
++		if (verify_link(ce, &st))
++			result = COW_VERIFIED;
 +	} else {
-+		accepted = 0;
 +#ifdef __APPLE__
-+		accepted = accept_prehashed(files[pos].verification, state, ce, &st);
++		if (accept_prehashed(files[pos].verification, state, ce, &st))
++			result = COW_VERIFIED;
 +#endif
-+		if (!accepted) {
++		if (result != COW_VERIFIED) {
 +			int fd = open(ce->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 +
-+			accepted = fd >= 0 && verify_clone(state, ce, fd, &st);
++			if (fd >= 0)
++				result = verify_clone(state, ce, fd, &st);
 +		}
 +	}
-+	if (accepted) {
++	if (result == COW_VERIFIED) {
 +		update_ce_after_write(state, ce, &st);
-+		return 1;
++		return COW_VERIFIED;
 +	}
 +	if (unlink(ce->name) && errno != ENOENT)
 +		die_errno("cannot remove rejected worktree clone '%s'", ce->name);
-+	return 0;
++	return result;
 +}
 +
 +#ifdef __APPLE__
@@ -1245,16 +1284,17 @@ index 0000000..f8d22d3
 +#endif
 +
 +#else
-+struct cow_file *worktree_cow_prepare(struct index_state *index UNUSED,
++struct cow_file *worktree_cow_prepare(struct index_state *index,
 +				      const struct object_id *commit UNUSED)
 +{
++	trace2_data_intmax("worktree-cow", index->repo, "unsupported_filesystem", 1);
 +	return NULL;
 +}
 +
-+int worktree_cow_accept(const struct cow_file *files UNUSED, size_t pos UNUSED,
++enum cow_checkout_result worktree_cow_accept(const struct cow_file *files UNUSED, size_t pos UNUSED,
 +			const struct checkout *state UNUSED, struct cache_entry *ce UNUSED)
 +{
-+	return 0;
++	return COW_NOT_CANDIDATE;
 +}
 +#endif
 +
@@ -1268,10 +1308,10 @@ index 0000000..f8d22d3
 +}
 diff --git a/worktree-cow.h b/worktree-cow.h
 new file mode 100644
-index 0000000..e26f8ec
+index 0000000..6d88725
 --- /dev/null
 +++ b/worktree-cow.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,26 @@
 +#ifndef WORKTREE_COW_H
 +#define WORKTREE_COW_H
 +
@@ -1283,7 +1323,16 @@ index 0000000..e26f8ec
 +
 +struct cow_file *worktree_cow_prepare(struct index_state *index,
 +				      const struct object_id *commit);
-+int worktree_cow_accept(const struct cow_file *files, size_t pos,
++enum cow_checkout_result {
++	COW_NOT_CANDIDATE,
++	COW_VERIFIED,
++	COW_CLONE_REJECTED,
++	COW_VERIFICATION_REJECTED,
++	COW_FILTER_FALLBACK,
++	COW_RESULT_COUNT
++};
++
++enum cow_checkout_result worktree_cow_accept(const struct cow_file *files, size_t pos,
 +			const struct checkout *state, struct cache_entry *ce);
 +
 +void worktree_cow_release(struct cow_file *files);

@@ -4,11 +4,18 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-C1–C5 are closed. All three release archives passed verification, and native
-parity passed on APFS and XFS. C5 defines the build, archive, and native parity
-checks for future upgrades. C4 measurements are recorded in the implementation
-and XFS qualification commits. The owner waived the C4 performance gates,
-including the quiet-host APFS rerun.
+C1–C3 delivered verified CoW worktrees. C4 remains waived, including the
+quiet-host APFS performance rerun. C5 requires archive and native
+filesystem qualification for every release and Git upgrade.
+
+Publication and rollout are open. The newest published prerelease,
+`release-eb59d7194a243c5ccaeca0e8dff58031527dfaf3`, predates CoW. The
+`joshuarli/usr` Git installer lock still pins that release. The Claude
+Code `worktree-create` hook passes a nonexistent lane path to Git when
+creating a fresh lane. The APFS lifecycle measurement in the follow-up
+implementation commit found that CoW cut checkout allocation by about
+96% for the sampled lane. Generated Cargo output dominated allocation
+after building and testing.
 
 ## Sequence
 
@@ -98,22 +105,46 @@ describe performance under load.
 
 ### C5 Carry the patch through Git upgrades
 
-Every Git version bump in `sources.lock.json` rebases `patches/worktree-cow.patch` and reruns C2. If upstream merges git/git#2317 or another copy-on-write checkout, compare it with C2 and drop the patch if upstream passes.
+For each Git version bump, rebase `patches/worktree-cow.patch` against the
+new source pin. Compare an upstream replacement with the same parity
+suite before dropping the patch.
 
-Apply the patch to the new pinned release source and regenerate the diff
-against that source. Both builders apply the same patch during source
-preparation. Run `make build TARGET=<triple>` and `make verify TARGET=<triple>`
-for all three targets. Run the archive verification on the target OS.
+Build all three targets with `make build TARGET=<triple>`. On each
+target OS run the following command with the release archive in
+`OUT_DIR` and a mounted APFS or reflink-enabled XFS volume.
 
-On macOS, run `make verify-cow COW_TEST_ROOT=<mounted-apfs-volume>`. On Linux,
-create a fresh image with `truncate -s 8G <image>`, format it with
-`mkfs.xfs -m reflink=1 <image>`, and loop-mount it with
-`mount -o loop <image> <mountpoint>`. Give the test user write access to the
-mounted root, then run `make verify-cow COW_TEST_ROOT=<mountpoint>` against the
-Linux build. The test requires a C compiler for its independent filesystem
-probe and Python 3.9 or later for its checkout comparisons. When testing an
-upstream replacement, use its flag and adapt the test to observe successful
-native cloning. Keep the contents, metadata, and index assertions.
+```sh
+make verify-cow TARGET=<triple> OUT_DIR=<archives> COW_TEST_ROOT=<mountpoint>
+```
+
+The target verifies the archive, extracts it, and runs runtime tests
+and native CoW parity on the extracted Git. The suite requires a C
+compiler and Python 3.9 or later. It probes native cloning independently,
+requires successful verified clones, and checks raw inventory and
+metadata for SHA-1 and SHA-256. The suite also covers injected clone
+failure, donor changes, and required filters. When qualifying an upstream
+replacement, adapt the assertions to its native clone telemetry.
+
+The release workflow runs `scripts/verify-cow-on-volume.py` for every
+matrix target before uploading assets for publication. To reproduce
+on a native host, set `TARGET` and `OUT_DIR` and run the script. It creates
+a disposable APFS image on macOS or loop-mounts a disposable XFS image
+with `reflink=1` on Linux. Linux requires `xfsprogs` and mount privileges.
+
+### Verify publication and consumer rollout
+
+1. Dispatch the release on the default branch after its required CI jobs
+   succeed. Check that the release tag and all three manifests name the
+   qualified source revision. Verify downloaded assets with the published
+   `SHA256SUMS` and run `make verify-cow` on those archives.
+2. Update the Git entry in `usr/tools/sync/tools.lock.json` with the
+   qualified release and asset digests. Install the pinned Git through
+   `sh sync tools git` in `usr` and verify the binary resolved by the
+   agent harness.
+3. Enable `worktree.cow` only after the harness has the qualified binary.
+   Exercise its normal create and cleanup paths on a supported filesystem.
+   Check that the destination is absent before creation and that
+   Trace2 reports verified clones.
 
 ## Evidence
 

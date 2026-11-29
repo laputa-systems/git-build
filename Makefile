@@ -53,6 +53,7 @@ lint:
 	sh -n test/runtime.sh
 	sh scripts/source-lock.sh check
 	sh scripts/audit-release.sh
+	python3 -B tests/require-green-ci.py
 
 fetch:
 	sh scripts/download-git-source.sh
@@ -75,7 +76,7 @@ verify:
 	sh scripts/verify-archive.sh "$(OUT_DIR)" "$(TARGET)"
 
 verify-cow:
-	sh tests/cow-worktree.sh "$(BIN_DIR)/bin/git" "$(COW_TEST_ROOT)"
+	sh scripts/verify-archive.sh "$(OUT_DIR)" "$(TARGET)" "$(COW_TEST_ROOT)"
 
 clean:
 	@for artifact in ./dist ./out; do \

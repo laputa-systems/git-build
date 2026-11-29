@@ -39,4 +39,9 @@ dd if=/dev/urandom of="$work_dir/probe-input" bs=4096 count=4 2>/dev/null
 "$work_dir/probe" "$work_dir/probe-input" "$work_dir/probe-output"
 cmp "$work_dir/probe-input" "$work_dir/probe-output"
 
+case "$(uname -s)" in
+    Darwin) cc -dynamiclib "$test_dir/cow-fault.c" -o "$work_dir/fault.dylib" ;;
+    Linux) cc "$test_dir/cow-fault.c" -o "$work_dir/fault" ;;
+esac
+
 python3 -I "$test_dir/cow-worktree.py" "$git_bin" "$work_dir"
