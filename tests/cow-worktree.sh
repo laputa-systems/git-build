@@ -35,6 +35,7 @@ trap 'interrupt TERM' TERM
 work_dir=$(CDPATH='' cd "$work_dir" && pwd -P)
 
 cc "$test_dir/cow-probe.c" -o "$work_dir/probe"
+cc "$test_dir/cow-blocks.c" -o "$work_dir/cow-blocks"
 dd if=/dev/urandom of="$work_dir/probe-input" bs=4096 count=4 2>/dev/null
 "$work_dir/probe" "$work_dir/probe-input" "$work_dir/probe-output"
 cmp "$work_dir/probe-input" "$work_dir/probe-output"

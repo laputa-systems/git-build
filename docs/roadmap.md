@@ -134,8 +134,9 @@ and native CoW parity on the extracted Git. The suite requires a C
 compiler and Python 3.9 or later. It probes native cloning independently,
 requires successful verified clones, and checks raw inventory and
 metadata for SHA-1 and SHA-256. The suite also covers injected clone
-failure, donor changes, and required filters. When qualifying an upstream
-replacement, adapt the assertions to its native clone telemetry.
+failure, donor changes, required filters, physical extent sharing, and
+clone-then-restore races. When qualifying an upstream replacement, adapt the
+assertions to its native clone telemetry.
 
 The release workflow runs `scripts/verify-cow-on-volume.py` for every
 matrix target before uploading assets for publication. To reproduce

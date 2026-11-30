@@ -17,6 +17,10 @@ env = {
 }
 env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
            GIT_TRACE2_EVENT_NESTING="10", LC_ALL="C")
+fallback_path = os.pathsep.join((os.defpath, "/usr/sbin:/sbin"))
+env["PATH"] = os.pathsep.join(
+    (str(Path(git).absolute().parent), env.get("PATH", fallback_path))
+)
 macos = sys.platform == "darwin"
 
 
@@ -99,6 +103,7 @@ def check_parity(object_format: str) -> None:
         "clean/nested/executable": b"#!/bin/sh\nexit 0\n",
         "clean/plain": os.urandom(16417),
         "mixed/shared": os.urandom(17003),
+        "large": os.urandom(4 * 1024 * 1024),
         "mixed/line\nbreak": b"newline in path\n",
         "dirty": b"committed\n",
         "staged": b"index must not win\n",
@@ -178,6 +183,32 @@ def check_parity(object_format: str) -> None:
                  extra_env={"GIT_TRACE2_EVENT": str(status_trace)})
     assert not status
     assert trace_counts(status_trace, "index")["refresh/sum_scan"] < len(files)
+
+    def extent(path: Path, offset: int) -> tuple[int, int]:
+        physical, flags = run(root / "cow-blocks", path, str(offset)).split()
+        return int(physical), int(flags)
+
+    for offset in (1 << 20, 3 << 20):
+        source_extent = extent(src / "large", offset)
+        clone_extent = extent(cow / "large", offset)
+        assert source_extent[0] == clone_extent[0], (offset, source_extent, clone_extent)
+        if not macos:
+            assert clone_extent[1] & 0x2000, (offset, clone_extent)
+
+    large = (src / "large").read_bytes()
+    large_offset = 2 << 20
+    destination_byte = bytes([large[large_offset] ^ 0x5a])
+    source_byte = bytes([large[large_offset] ^ 0xa5])
+    with (cow / "large").open("r+b") as stream:
+        stream.seek(large_offset)
+        stream.write(destination_byte)
+    assert (src / "large").read_bytes() == large, "destination write changed the donor"
+    with (src / "large").open("r+b") as stream:
+        stream.seek(large_offset)
+        stream.write(source_byte)
+    assert (cow / "large").read_bytes()[large_offset:large_offset + 1] == destination_byte, \
+        "donor write changed the clone"
+    (src / "large").write_bytes(large)
 
     (cow / "clean/plain").write_bytes(b"private write\n")
     assert inventory(src) == original, "private write changed source files"
@@ -355,14 +386,21 @@ def check_hardening(object_format: str, case: str) -> None:
     original = inventory(src)
     donor_index = (src / ".git/index").read_bytes()
 
+    marker = base / "injected"
     if macos and case != "filter":
-        marker = base / "injected"
         extra_env.update(
             DYLD_INSERT_LIBRARIES=str(root / "fault.dylib"),
             COW_TEST_ACTION=case,
             COW_TEST_MARKER=str(marker),
             COW_TEST_PATH=str(path.parent if case == "add" else path),
         )
+    elif not macos and case == "restore":
+        extra_env.update(
+            COW_TEST_ACTION=case,
+            COW_TEST_MARKER=str(marker),
+            COW_TEST_PATH=str(path),
+        )
+        prefix = (str(root / "fault"), git)
     elif case == "mutate":
         path.write_bytes(b"mutated donor\n")
     elif case == "symlink":
@@ -375,7 +413,7 @@ def check_hardening(object_format: str, case: str) -> None:
         extra_env=extra_env)
     counts = trace_counts(trace, "worktree-cow")
     assert inventory(cow) == expected, (case, counts)
-    if macos and case != "filter":
+    if (macos and case != "filter") or (not macos and case == "restore"):
         assert marker.read_text() == case
     tree = original["tree"][1]
     assert isinstance(tree, dict)
@@ -414,6 +452,6 @@ def check_hardening(object_format: str, case: str) -> None:
 os.umask(0o022)
 for fmt in ("sha1", "sha256"):
     check_parity(fmt)
-    for case in ("mutate", "symlink", "fail", "filter") + (("add", "restore") if macos else ()):
+    for case in ("mutate", "symlink", "fail", "filter", "restore") + (("add",) if macos else ()):
         check_hardening(fmt, case)
 print("native CoW parity and hardening passed for SHA-1 and SHA-256")
