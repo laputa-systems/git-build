@@ -38,7 +38,7 @@ index 32787ea..a81c8a9 100644
  `--no-checkout`::
  	By default, `add` checks out _<commit-ish>_, however, `--no-checkout` can
 diff --git a/Makefile b/Makefile
-index 9e0806d..978196d 100644
+index c649c93..6ca3931 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1374,6 +1374,7 @@ LIB_OBJS += versioncmp.o
@@ -228,10 +228,10 @@ index 0c59829..49c1f75 100644
 +mod worktree_cow;
 diff --git a/src/worktree_cow.rs b/src/worktree_cow.rs
 new file mode 100644
-index 0000000..b2085de
+index 0000000..921291a
 --- /dev/null
 +++ b/src/worktree_cow.rs
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,337 @@
 +// MIT License
 +//
 +// Copyright (c) 2026 Leandro Ostera
@@ -262,8 +262,7 @@ index 0000000..b2085de
 +    mode: u32,
 +    symlink: i32,
 +    cloned: i32,
-+    #[cfg(target_os = "macos")]
-+    verification: *mut std::ffi::c_void,
++    _verification: *mut std::ffi::c_void,
 +}
 +
 +struct Job<'a> {
@@ -656,10 +655,10 @@ index 5867e26..5e2a90d 100644
  		     preserve_ignored,
 diff --git a/worktree-cow.c b/worktree-cow.c
 new file mode 100644
-index 0000000..18aa5b5
+index 0000000..e0ca066
 --- /dev/null
 +++ b/worktree-cow.c
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,665 @@
 +/*
 + * MIT License
 + *
@@ -705,8 +704,8 @@ index 0000000..18aa5b5
 +#include "worktree-cow.h"
 +
 +#if defined(WITH_RUST) && (defined(__APPLE__) || defined(__linux__))
-+#ifdef __APPLE__
 +#include <pthread.h>
++#ifdef __APPLE__
 +#include <sys/acl.h>
 +#include <sys/clonefile.h>
 +#include <sys/mount.h>
@@ -718,16 +717,22 @@ index 0000000..18aa5b5
 +#include <sys/ioctl.h>
 +#include <sys/syscall.h>
 +#include <sys/vfs.h>
++
++static int open_cow_path(int dirfd, const char *path, unsigned flags, unsigned mode);
 +#endif
++
++struct cow_verification {
++	struct stat metadata;
++	struct object_id oid;
++	int valid;
++};
 +
 +struct cow_file {
 +	const char *name;
 +	unsigned mode;
 +	int symlink;
 +	int cloned;
-+#ifdef __APPLE__
 +	struct cow_verification *verification;
-+#endif
 +};
 +
 +struct donor_match {
@@ -858,18 +863,20 @@ index 0000000..18aa5b5
 +#endif
 +}
 +
-+#ifdef __APPLE__
-+struct cow_verification {
-+	struct stat metadata;
-+	struct object_id oid;
-+	int valid;
-+};
-+
 +struct hash_batch {
 +	struct index_state *index;
 +	struct cow_file *files;
 +	size_t count;
 +};
++
++static int open_clone_for_hash(const char *path)
++{
++#ifdef __APPLE__
++	return open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY);
++#else
++	return open_cow_path(AT_FDCWD, path, O_RDONLY | O_NONBLOCK, 0);
++#endif
++}
 +
 +static void *hash_clones(void *data)
 +{
@@ -882,7 +889,7 @@ index 0000000..18aa5b5
 +
 +		if (!file->cloned || file->symlink)
 +			continue;
-+		fd = open(file->name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY);
++		fd = open_clone_for_hash(file->name);
 +		if (fd < 0)
 +			continue;
 +		if (fstat(fd, &record->metadata) || !S_ISREG(record->metadata.st_mode)) {
@@ -895,7 +902,7 @@ index 0000000..18aa5b5
 +	return NULL;
 +}
 +
-+static void hash_apfs_batch(struct index_state *index, struct cow_file *files)
++static void prehash_clones(struct index_state *index, struct cow_file *files)
 +{
 +	enum { WORKERS = 4 };
 +	struct cow_verification *records;
@@ -906,8 +913,8 @@ index 0000000..18aa5b5
 +	size_t workers;
 +
 +	/* index_fd() lazily populates the repository's big file threshold. */
-+	workers = repo_settings_get_big_file_threshold(index->repo) && count >= 128 ?
-+		  WORKERS : 1;
++	repo_settings_get_big_file_threshold(index->repo);
++	workers = count >= 128 ? WORKERS : 1;
 +	CALLOC_ARRAY(records, count);
 +	for (size_t i = 0; i < count; i++)
 +		files[i].verification = &records[i];
@@ -929,7 +936,6 @@ index 0000000..18aa5b5
 +		if (started[i])
 +			pthread_join(thread[i], NULL);
 +}
-+#endif
 +
 +static int requires_blob_fetch(struct index_state *index)
 +{
@@ -980,9 +986,7 @@ index 0000000..18aa5b5
 +		if (git_worktree_cow_clone(donor, files, index->cache_nr, mask, &directories))
 +			die("could not clean up unsuccessful worktree clones");
 +		trace2_data_intmax("worktree-cow", repo, "directories", directories);
-+#ifdef __APPLE__
-+		hash_apfs_batch(index, files);
-+#endif
++		prehash_clones(index, files);
 +	}
 +	free(donor);
 +	return files;
@@ -1071,10 +1075,27 @@ index 0000000..18aa5b5
 +	return accepted;
 +}
 +
-+#ifdef __APPLE__
 +static int same_timestamp(struct timespec a, struct timespec b)
 +{
 +	return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
++}
++
++static struct timespec stat_mtime(const struct stat *st)
++{
++#ifdef __APPLE__
++	return st->st_mtimespec;
++#else
++	return st->st_mtim;
++#endif
++}
++
++static struct timespec stat_ctime(const struct stat *st)
++{
++#ifdef __APPLE__
++	return st->st_ctimespec;
++#else
++	return st->st_ctim;
++#endif
 +}
 +
 +static int accept_prehashed(const struct cow_verification *record, const struct checkout *state,
@@ -1088,14 +1109,13 @@ index 0000000..18aa5b5
 +	    current->st_nlink != 1 || (current->st_mode & 0100) != (ce->ce_mode & 0100) ||
 +	    current->st_dev != hashed->st_dev || current->st_ino != hashed->st_ino ||
 +	    current->st_size != hashed->st_size ||
-+	    !same_timestamp(current->st_mtimespec, hashed->st_mtimespec) ||
-+	    !same_timestamp(current->st_ctimespec, hashed->st_ctimespec))
++	    !same_timestamp(stat_mtime(current), stat_mtime(hashed)) ||
++	    !same_timestamp(stat_ctime(current), stat_ctime(hashed)))
 +		return 0;
 +
 +	convert_attrs(state->istate, &ca, ce->name);
 +	return no_checkout_conversion(&ca);
 +}
-+#endif
 +
 +enum cow_checkout_result worktree_cow_accept(const struct cow_file *files, size_t pos,
 +			const struct checkout *state, struct cache_entry *ce)
@@ -1114,10 +1134,8 @@ index 0000000..18aa5b5
 +		if (verify_link(ce, &st))
 +			result = COW_VERIFIED;
 +	} else {
-+#ifdef __APPLE__
 +		if (accept_prehashed(files[pos].verification, state, ce, &st))
 +			result = COW_VERIFIED;
-+#endif
 +		if (result != COW_VERIFIED) {
 +			int fd = open(ce->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 +
@@ -1300,7 +1318,7 @@ index 0000000..18aa5b5
 +
 +void worktree_cow_release(struct cow_file *files)
 +{
-+#if defined(WITH_RUST) && defined(__APPLE__)
++#if defined(WITH_RUST) && (defined(__APPLE__) || defined(__linux__))
 +	if (files)
 +		free(files[0].verification);
 +#endif

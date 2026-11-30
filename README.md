@@ -17,9 +17,10 @@ build uses rustup and system Clang. The Linux builder installs the pinned
 channel with Cargo and both musl targets.
 
 `git worktree add --cow <path> [<commit-ish>]` shares verified tracked file
-data with an existing checkout on APFS or reflink-enabled XFS. Choose a
-destination that does not exist. Git checks out files normally when they
-cannot be shared, including on other filesystems.
+data with an existing checkout on APFS or reflink-enabled XFS. Cloned files
+are verified against the target blobs in parallel on both filesystems.
+Choose a destination that does not exist. Git checks out files normally when
+they cannot be shared, including on other filesystems.
 Set `git config --global worktree.cow true` to use CoW by default. Pass
 `--no-cow` to use the ordinary checkout for one worktree.
 
