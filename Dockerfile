@@ -1,29 +1,13 @@
 # syntax=docker/dockerfile:1.18@sha256:dabfc0969b935b2080555ace70ee69a5261af8a8f1b4df97b9e7fbcf6722eddf
 
-FROM scratch AS rustup-arm64
-ADD --checksum=sha256:956deacdc27ab82ae7ac821d5d3e9e95e4795d476d17efe99743bb8531ca1031 \
-    https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-musl/rustup-init /rustup-init
-
-FROM scratch AS rustup-amd64
-ADD --checksum=sha256:1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc \
-    https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-musl/rustup-init /rustup-init
-
-FROM rustup-${TARGETARCH} AS rustup
-
-FROM ghcr.io/joshuarli/musl-toolchain@sha256:8a372c6a873b7613987fecc1102f68fb16f4fc4e607432adad924dc1506eae54 AS build
+FROM ghcr.io/joshuarli/musl-toolchain@sha256:f088acc11e8573ebee6a0b15c151c1f172ad5dfe902eea0d821830048035b8dd AS build
 
 RUN apk add --no-cache linux-headers=7.0.0-r1
 
 ARG RUST_CHANNEL
 ARG RUST_TARGET
-ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup
-ENV PATH=/opt/cargo/bin:$PATH
-RUN --mount=from=rustup,source=/rustup-init,target=/tmp/bootstrap \
-    set -eu; \
-    install -m 755 /tmp/bootstrap /tmp/rustup-init; \
-    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_CHANNEL" \
-        --target aarch64-unknown-linux-musl,x86_64-unknown-linux-musl; \
-    rm /tmp/rustup-init
+ENV RUSTUP_TOOLCHAIN=${RUST_CHANNEL} RUSTUP_AUTO_INSTALL=0
+RUN test -n "$RUST_CHANNEL" && rustup which cargo
 
 WORKDIR /src
 
