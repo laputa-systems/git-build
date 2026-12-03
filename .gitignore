@@ -37,3 +37,9 @@
 /src/git-*/GIT-USER-AGENT
 /src/git-*/GIT-VERSION-FILE
 /src/git-*/version-def.h
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.tox/
+.venv/
+__pycache__/
