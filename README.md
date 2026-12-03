@@ -13,8 +13,8 @@ the prefix can live under any directory name and every consumer resolves
 HTTPS remotes are unsupported and fail with `Unable to find remote helper`.
 Perl, Python, gettext, Expat, cURL, and Gitweb are omitted. Git's Rust static
 library builds with the channel pinned in `rust-toolchain.toml`. The macOS
-build uses rustup and system Clang. The Linux builder installs the pinned
-channel with Cargo and both musl targets.
+build uses rustup and system Clang. The Linux builder image supplies the pinned
+channel, Cargo, and both musl targets.
 
 `git worktree add --cow <path> [<commit-ish>]` shares verified tracked file
 data with an existing checkout on APFS or reflink-enabled XFS. Cloned files
@@ -38,8 +38,9 @@ Get `git-<version>-<target>.tar.xz` and `SHA256SUMS` from the
 check just your asset and install the prefix anywhere:
 
 ```sh
-grep -F 'git-2.56.0-aarch64-apple-darwin.tar.xz' SHA256SUMS > CHECKSUM
+awk '$2 == "git-2.56.0-aarch64-apple-darwin.tar.xz"' SHA256SUMS > CHECKSUM
 shasum -a 256 -c CHECKSUM
+mkdir -p ~/.local/lib/git
 tar -xJf git-2.56.0-aarch64-apple-darwin.tar.xz -C ~/.local/lib/git
 export PATH="$HOME/.local/lib/git/bin:$PATH"
 ```
