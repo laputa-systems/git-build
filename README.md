@@ -10,8 +10,30 @@ upstream templates `git init` copies. Git is built with `RUNTIME_PREFIX`, so
 the prefix can live under any directory name and every consumer resolves
 `--exec-path`, templates, and helpers relative to it.
 
-HTTPS remotes are unsupported and fail with `Unable to find remote helper`.
-Perl, Python, gettext, Expat, cURL, and Gitweb are omitted. Git's Rust static
+`libexec/git-core/git-remote-http` (with `git-remote-https` linked to it)
+clones and fetches over HTTP and HTTPS. It links a static libcurl 8.23.0 whose
+TLS backend is rustls-ffi 0.15.7 with the
+[`laputa-systems/graviola`](https://github.com/laputa-systems/graviola)
+crypto provider; no OpenSSL or other TLS library is linked. libcurl is built
+for HTTP/1.1 and HTTPS only, so FTP remotes, HTTP/2, NTLM and `git http-push`
+are unavailable. Perl, Python, gettext, Expat, and Gitweb are omitted.
+
+### CA certificates
+
+No CA bundle is compiled in. When neither `http.sslCAInfo` nor
+`http.sslCAPath` (or `GIT_SSL_CAINFO`/`GIT_SSL_CAPATH`) is set, Git verifies
+servers with the operating system's trust store:
+
+- macOS uses the Security framework, including roots added to the keychains.
+- Linux reads `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and
+  otherwise the distribution bundle at a standard location such as
+  `/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem`, or
+  `/etc/pki/tls/certs/ca-bundle.crt`. Install the distribution's CA
+  certificates package (or set `SSL_CERT_FILE`) in minimal containers.
+
+A configured CA file or directory replaces the system trust store; Git fails
+before the TLS handshake if it cannot load one. `http.pinnedPubkey` is
+enforced. Revocation is not checked. Git's Rust static
 library builds with the channel pinned in `rust-toolchain.toml`. The macOS
 build uses rustup and system Clang. The Linux builder image supplies the pinned
 channel, Cargo, and both musl targets.

@@ -58,12 +58,13 @@ for required in \
     libexec/git-core/git-submodule libexec/git-core/git-sh-setup libexec/git-core/git-sh-i18n \
     libexec/git-core/git-upload-pack libexec/git-core/git-receive-pack \
     libexec/git-core/git-upload-archive libexec/git-core/git-submodule--helper \
+    libexec/git-core/git-remote-http libexec/git-core/git-remote-https \
     share/git-core/templates/hooks share/git-core/templates/info/exclude \
     share/git-core/templates/description; do
     printf '%s\n' "$members" | grep -Fx -e "$required" -e "$required/" >/dev/null \
         || fail "$archive is missing $required"
 done
-for forbidden in git-cvsserver git-lfs git-filter-repo git-remote-http git-remote-https; do
+for forbidden in git-cvsserver git-lfs git-filter-repo git-remote-ftp git-remote-ftps git-http-push; do
     if printf '%s\n' "$members" | grep -F "$forbidden" >/dev/null; then
         fail "$archive contains forbidden $forbidden"
     fi

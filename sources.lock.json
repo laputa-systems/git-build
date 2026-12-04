@@ -12,6 +12,26 @@
       "purpose": "The distributed Git client and its transport helpers"
     },
     {
+      "name": "rustls-ffi",
+      "version": "0.15.7",
+      "url": "https://static.crates.io/crates/rustls-ffi/rustls-ffi-0.15.7.crate",
+      "sha256": "5caaf00113ba0819fba5a07cb6d68dee02c836f55a99789500939239c9953e5d",
+      "size": 140827,
+      "role": "library",
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "purpose": "Rustls C API for libcurl, patched to use the laputa-systems/graviola crypto provider"
+    },
+    {
+      "name": "curl",
+      "version": "8.23.0",
+      "url": "https://curl.se/download/curl-8.23.0.tar.xz",
+      "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+      "size": 2990916,
+      "role": "library",
+      "license": "curl",
+      "purpose": "Static libcurl with the Rustls backend for git-remote-http, patched from laputa-systems/curl"
+    },
+    {
       "name": "zlib",
       "version": "1.4",
       "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz",

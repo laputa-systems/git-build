@@ -1,0 +1,145 @@
+From ab5fbcb30d5124c14279c6fe8a5f49adbc318e84 Mon Sep 17 00:00:00 2001
+From: Joshua Li <joshuarli98@gmail.com>
+Date: Wed, 2 Dec 2026 06:04:48 -0800
+Subject: [PATCH] [vtls]: preserve certificate parsing in CApath
+
+Follow the mbedTLS directory loader for regular PEM and DER files, including files with arbitrary names. Ignore certificate parse errors but report unexpected Rustls failures, and make CAPATH support conditional on dirent availability.
+---
+ lib/vtls/rustls.c             | 36 +++++++++++++++++------------------
+ tests/http/test_17_ssl_use.py | 10 +++++++---
+ 2 files changed, 24 insertions(+), 22 deletions(-)
+
+diff --git a/lib/vtls/rustls.c b/lib/vtls/rustls.c
+index 59a4753a0..d706b720e 100644
+--- a/lib/vtls/rustls.c
++++ b/lib/vtls/rustls.c
+@@ -29,9 +29,11 @@
+ 
+ #include <rustls.h>
+ 
++#ifdef HAVE_DIRENT_H
+ #include <dirent.h>
+ #include <errno.h>
+ #include <sys/stat.h>
++#endif
+ 
+ #include "curlx/win32-fopen.h"
+ #include "curlx/strerr.h"
+@@ -427,6 +429,7 @@ static CURLcode init_config_builder_verifier_path(
+   struct rustls_root_cert_store_builder *roots_builder,
+   const char *capath)
+ {
++#ifdef HAVE_DIRENT_H
+   DIR *dir = opendir(capath);
+   struct dirent *entry;
+   CURLcode result = CURLE_OK;
+@@ -464,22 +467,6 @@ static CURLcode init_config_builder_verifier_path(
+       continue;
+     }
+ 
+-    /* OpenSSL hash directories store CRLs as hash.rN. They are not roots. */
+-    if(strlen(name) >= 10 && name[8] == '.' && name[9] == 'r' &&
+-       ISXDIGIT(name[0]) && ISXDIGIT(name[1]) && ISXDIGIT(name[2]) &&
+-       ISXDIGIT(name[3]) && ISXDIGIT(name[4]) && ISXDIGIT(name[5]) &&
+-       ISXDIGIT(name[6]) && ISXDIGIT(name[7])) {
+-      const char *suffix = name + 10;
+-      if(*suffix) {
+-        while(*suffix && ISDIGIT(*suffix))
+-          ++suffix;
+-        if(!*suffix) {
+-          curl_free(filename);
+-          continue;
+-        }
+-      }
+-    }
+-
+     {
+       struct dynbuf contents;
+       struct dynbuf pem;
+@@ -532,9 +519,12 @@ static CURLcode init_config_builder_verifier_path(
+         else
+           rr = RUSTLS_RESULT_PANIC;
+       }
+-      if(!result && rr != RUSTLS_RESULT_OK &&
+-         !rustls_result_is_cert_error(rr))
+-        result = CURLE_OUT_OF_MEMORY;
++      if(!result && rr == RUSTLS_RESULT_CERTIFICATE_PARSE_ERROR)
++        rr = RUSTLS_RESULT_OK;
++      if(!result && rr != RUSTLS_RESULT_OK) {
++        rustls_failf(data, rr, "rustls: failed to add CA certificate");
++        result = map_error(rr);
++      }
+       curl_free(b64);
+       curlx_dyn_free(&contents);
+     }
+@@ -546,6 +536,12 @@ static CURLcode init_config_builder_verifier_path(
+ 
+   closedir(dir);
+   return result;
++#else
++  (void)data;
++  (void)roots_builder;
++  (void)capath;
++  return CURLE_NOT_BUILT_IN;
++#endif
+ }
+ 
+ static void
+@@ -1594,7 +1590,9 @@ static void cr_cleanup(void)
+ const struct Curl_ssl Curl_ssl_rustls = {
+   { CURLSSLBACKEND_RUSTLS, "rustls" },
+   SSLSUPP_CAINFO_BLOB |            /* supports */
++#ifdef HAVE_DIRENT_H
+   SSLSUPP_CA_PATH |
++#endif
+   SSLSUPP_HTTPS_PROXY |
+   SSLSUPP_CIPHER_LIST |
+   SSLSUPP_TLS13_CIPHERSUITES |
+diff --git a/tests/http/test_17_ssl_use.py b/tests/http/test_17_ssl_use.py
+index e3a4a7126..46b16dc46 100644
+--- a/tests/http/test_17_ssl_use.py
++++ b/tests/http/test_17_ssl_use.py
+@@ -582,8 +582,11 @@ class TestSSLUse:
+         curl = CurlClient(env=env)
+         url = f'https://{env.authority_for(env.domain1, proto)}/curltest/sslinfo'
+         malformed = os.path.join(env.ca.hashdir, 'ffffffff.999')
++        malformed_pem = os.path.join(env.ca.hashdir, 'ffffffff.998')
+         with open(malformed, 'x') as f:
+             f.write('not a certificate')
++        with open(malformed_pem, 'x') as f:
++            f.write('-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n')
+         try:
+             r = curl.http_get(url=url, alpn_proto=proto, extra_args=[
+                 '--capath', env.ca.hashdir
+@@ -592,6 +595,7 @@ class TestSSLUse:
+             assert r.json['HTTPS'] == 'on', f'{r.json}'
+         finally:
+             os.unlink(malformed)
++            os.unlink(malformed_pem)
+ 
+     @pytest.mark.skipif(condition=not Env.have_openssl(), reason="needs openssl command")
+     def test_17_22_capath_invalid(self, env: Env, httpd):
+@@ -607,17 +611,17 @@ class TestSSLUse:
+         assert r.exit_code in [60, 77], f'{r.dump_logs()}'
+ 
+     @pytest.mark.skipif(condition=not Env.have_openssl(), reason="needs openssl command")
+-    def test_17_24_capath_crl_is_not_a_trust_anchor(self, env: Env, httpd):
++    def test_17_24_capath_r_filename_is_parsed_as_certificate(self, env: Env, httpd):
+         proto = 'http/1.1'
+         curl = CurlClient(env=env)
+         url = f'https://{env.authority_for(env.domain1, proto)}/curltest/sslinfo'
+-        capath = os.path.join(env.gen_dir, 'ca/crl-only')
++        capath = os.path.join(env.gen_dir, 'ca/r-entry')
+         os.makedirs(capath, exist_ok=True)
+         shutil.copyfile(env.ca.cert_file, os.path.join(capath, 'ffffffff.r0'))
+         r = curl.http_get(url=url, alpn_proto=proto, extra_args=[
+             '--capath', capath
+         ])
+-        assert r.exit_code == 60, f'{r.dump_logs()}'
++        assert r.exit_code == 0, f'{r.dump_logs()}'
+ 
+     @pytest.mark.skipif(condition=not Env.have_openssl(), reason="needs openssl command")
+     @pytest.mark.parametrize('der', [False, True])
+-- 
+2.54.0 (Apple Git-157)
+

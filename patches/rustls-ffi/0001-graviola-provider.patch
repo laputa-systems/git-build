@@ -1,0 +1,217 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4f25e1b..0e6709f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -242,6 +242,15 @@ version = "0.3.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+ 
++[[package]]
++name = "graviola"
++version = "0.4.5"
++source = "git+https://github.com/laputa-systems/graviola?rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#bbb6286c5bd312411a79feb165232b0b3a6b19fa"
++dependencies = [
++ "cfg-if",
++ "getrandom 0.4.3",
++]
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.17.1"
+@@ -520,11 +529,21 @@ dependencies = [
+  "log",
+  "macro_rules_attribute",
+  "rustls",
++ "rustls-graviola",
+  "rustls-platform-verifier",
+  "rustls-webpki",
+  "toml",
+ ]
+ 
++[[package]]
++name = "rustls-graviola"
++version = "0.4.0"
++source = "git+https://github.com/laputa-systems/graviola?rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#bbb6286c5bd312411a79feb165232b0b3a6b19fa"
++dependencies = [
++ "graviola",
++ "rustls",
++]
++
+ [[package]]
+ name = "rustls-native-certs"
+ version = "0.8.5"
+diff --git a/Cargo.toml b/Cargo.toml
+index 1e554e7..00630f6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -68,6 +68,7 @@ fips = [
+     "webpki/aws-lc-rs-fips",
+ ]
+ no_log_capture = []
++graviola = ["dep:rustls-graviola"]
+ prefer-post-quantum = [
+     "aws-lc-rs",
+     "rustls/prefer-post-quantum",
+@@ -118,6 +119,15 @@ default-features = false
+ [dependencies.rustls-platform-verifier]
+ version = "0.7"
+ 
++[dependencies.rustls-graviola]
++version = "0.4"
++default-features = false
++optional = true
++
++[patch.crates-io]
++graviola = { git = "https://github.com/laputa-systems/graviola", rev = "bbb6286c5bd312411a79feb165232b0b3a6b19fa" }
++rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "bbb6286c5bd312411a79feb165232b0b3a6b19fa" }
++
+ [dependencies.webpki]
+ version = "0.103"
+ features = ["std"]
+diff --git a/build.rs b/build.rs
+--- a/build.rs
++++ b/build.rs
+@@ -18,7 +18,9 @@ fn main() {
+     println!("cargo:include={}", include_dir.to_str().unwrap());
+-
++
+     let rustls_crypto_provider = {
+-        if cfg!(all(feature = "ring", not(feature = "aws-lc-rs"))) {
++        if cfg!(feature = "graviola") {
++            "graviola"
++        } else if cfg!(all(feature = "ring", not(feature = "aws-lc-rs"))) {
+             "ring"
+         } else {
+             "aws-lc-rs"
+diff --git a/src/crypto_provider.rs b/src/crypto_provider.rs
+index 03e7aa1..5a21aea 100644
+--- a/src/crypto_provider.rs
++++ b/src/crypto_provider.rs
+@@ -609,14 +609,18 @@ pub(crate) fn get_default_or_install_from_crate_features() -> Option<Arc<CryptoP
+ }
+ 
+ fn provider_from_crate_features() -> Option<CryptoProvider> {
++    #[cfg(all(feature = "graviola", not(feature = "ring"), not(feature = "aws-lc-rs")))]
++    {
++        return Some(rustls_graviola::default_provider());
++    }
+     // Provider default is unambiguously aws-lc-rs
+-    #[cfg(all(feature = "aws-lc-rs", not(feature = "ring")))]
++    #[cfg(all(feature = "aws-lc-rs", not(feature = "ring"), not(feature = "graviola")))]
+     {
+         return Some(aws_lc_rs::default_provider());
+     }
+ 
+     // Provider default is unambiguously ring
+-    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
++    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs"), not(feature = "graviola")))]
+     {
+         return Some(ring::default_provider());
+     }
+diff --git a/Cargo.lock b/Cargo.lock
+index 5bd3dd5..2968a80 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -527,0 +528 @@ dependencies = [
++ "graviola",
+diff --git a/Cargo.toml b/Cargo.toml
+index 55e10e5..b8f73ed 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -71 +71 @@ no_log_capture = []
+-graviola = ["dep:rustls-graviola"]
++graviola = ["dep:graviola", "dep:rustls-graviola"]
+@@ -121,0 +122,5 @@ version = "0.7"
++[dependencies.graviola]
++version = "0.4.5"
++default-features = false
++optional = true
++
+diff --git a/build.rs b/build.rs
+index 5f0d12f..e88f958 100644
+--- a/build.rs
++++ b/build.rs
+@@ -10 +10,5 @@ fn main() {
+-    fs::copy("src/rustls.h", include_dir.join("rustls.h")).unwrap();
++    let mut header = fs::read("src/rustls.h").unwrap();
++    if cfg!(feature = "graviola") {
++        header.extend(fs::read("src/rustls_graviola.h").unwrap());
++    }
++    fs::write(include_dir.join("rustls.h"), header).unwrap();
+diff --git a/src/graviola_hash.rs b/src/graviola_hash.rs
+new file mode 100644
+index 0000000..746fe1c
+--- /dev/null
++++ b/src/graviola_hash.rs
+@@ -0,0 +1,36 @@
++use graviola::hashing::{Hash, Sha256};
++
++use crate::panic::ffi_panic_boundary;
++use crate::rustls_result;
++
++/// Hash bytes with Graviola SHA-256 into a caller-provided buffer.
++///
++/// Both pointers must be non-null. Input must be readable for `input_len`
++/// bytes and output must be writable for 32 bytes. The output is unchanged
++/// on error and may overlap the input.
++#[no_mangle]
++pub extern "C" fn rustls_graviola_sha256(
++    input: *const u8,
++    input_len: usize,
++    output: *mut u8,
++    output_len: usize,
++) -> rustls_result {
++    ffi_panic_boundary! {
++        if input.is_null() || output.is_null() {
++            return rustls_result::NullParameter;
++        }
++        if input_len > isize::MAX as usize {
++            return rustls_result::InvalidParameter;
++        }
++        if output_len < 32 {
++            return rustls_result::InsufficientSize;
++        }
++        // SAFETY: the caller provides readable input of the stated length.
++        let input = unsafe { std::slice::from_raw_parts(input, input_len) };
++        let digest = Sha256::hash(input);
++        // SAFETY: the caller provides writable output of at least 32 bytes.
++        // The digest is a separate initialized value, even if input overlaps output.
++        unsafe { std::ptr::copy_nonoverlapping(digest.as_ref().as_ptr(), output, 32) };
++        rustls_result::Ok
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 5b2efb4..97c6f8d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24,0 +25,2 @@ mod ffi;
++#[cfg(feature = "graviola")]
++mod graviola_hash;
+diff --git a/src/rustls_graviola.h b/src/rustls_graviola.h
+new file mode 100644
+index 0000000..50969bd
+--- /dev/null
++++ b/src/rustls_graviola.h
+@@ -0,0 +1,22 @@
++
++#ifndef RUSTLS_FFI_GRAVIOLA_SHA256
++#define RUSTLS_FFI_GRAVIOLA_SHA256 1
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Hash input with the selected Graviola provider. Both pointers must be
++ * non-null, including for an empty input. Input must be readable for
++ * input_len bytes, and output must be writable for at least 32 bytes.
++ * A short output returns RUSTLS_RESULT_INSUFFICIENT_SIZE; an input length
++ * greater than PTRDIFF_MAX returns RUSTLS_RESULT_INVALID_PARAMETER. On error
++ * output is unchanged. On success only the first 32 bytes are written. */
++rustls_result rustls_graviola_sha256(const uint8_t *input, size_t input_len,
++                                     uint8_t *output, size_t output_len);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif

@@ -29,6 +29,12 @@ after cleanup. Generated build output is now the dominant storage cost,
 not tracked-checkout duplication. Investigate build and cache lifecycles
 in consumers' build tooling, separately from Git's tracked-file contract.
 
+HTTPS transport (STUF-127) adds `git-remote-http` with a static libcurl on
+rustls-ffi and the `laputa-systems/graviola` provider, and replaces the
+"HTTPS must fail" check with `tests/https-remote.sh`. See
+[HTTPS transport](#https-transport). The next release carries it; consumers
+that kept distribution Git only for HTTPS can then move to this release.
+
 ## Sequence
 
 1. C1 Build with upstream Rust.
@@ -158,6 +164,34 @@ with `reflink=1` on Linux. Linux requires `xfsprogs` and mount privileges.
    on a supported filesystem. Check that the destination is absent before
    creation and that Trace2 reports verified clones. Repeat with
    `worktree.cow=false` to check the opt-out.
+
+## HTTPS transport
+
+STUF-127 lifted the SSH-only product decision: HTTPS-fetching Dockerfile
+stages kept distribution Git because this build had no remote helper. STUF-148
+removes OpenSSL from fleet products, so the TLS stack follows the shared musl
+image's direction instead of linking a system library:
+
+- rustls-ffi 0.15.7 from crates.io, patched by
+  `patches/rustls-ffi/0001-graviola-provider.patch` to use rustls-graviola and
+  graviola from `laputa-systems/graviola` at the revision its `Cargo.lock`
+  pins. The patch matches stuff's `docker/musl/rustls/` recipe on
+  `fix/stuf148-graviola-libcurl`. `scripts/check-rustls-graph.sh` fails the
+  build when another provider, an OpenSSL binding, or crates.io Graviola
+  enters the graph.
+- curl 8.23.0 with `laputa-systems/curl` commits `467e480` and `ab5fbcb`
+  (`CURLOPT_CAPATH` for Rustls) and `1cbfbad` (`CURLOPT_PINNEDPUBLICKEY`), so
+  `http.sslCAPath` and `http.pinnedPubkey` work. Only HTTP and HTTPS are built.
+- `patches/http-native-ca.patch` makes Git request the platform verifier when
+  no CA file or directory is configured, because libcurl has no CA default.
+
+`tests/https-remote.sh` runs from `test/runtime.sh`, so every build and
+`make verify` exercise it. Offline, a loopback listener proves the default
+configuration sends a TLS handshake and that an unloadable CA file or empty CA
+directory fails before one. Online, it clones the public
+`https://github.com/laputa-systems/git-build.git`; CI has no credentials for a
+private repository. It also requires certificate rejection for an unrelated
+root and pin rejection for a wrong `http.pinnedPubkey`.
 
 ## Evidence
 

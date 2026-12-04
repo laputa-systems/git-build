@@ -1,9 +1,11 @@
 /dist/
 /out/
 
-# The upstream source archive and its trimmed extraction are fetched and
-# verified by scripts/download-git-source.sh; neither is checked in.
+# The upstream source archives and the trimmed Git extraction are fetched and
+# verified by scripts/download-git-source.sh and scripts/fetch-input.sh; none
+# is checked in.
 /src/*.tar.xz
+/src/*.crate
 /src/git-*/
 
 # Git's in-tree build products. Keep generated dependency files ignored even
@@ -20,6 +22,7 @@
 /src/git-*/bin-wrappers/
 /src/git-*/git
 /src/git-*/git-receive-pack
+/src/git-*/git-remote-http
 /src/git-*/git-shell
 /src/git-*/git-upload-archive
 /src/git-*/git-upload-pack

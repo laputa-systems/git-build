@@ -32,3 +32,23 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: fetch and hash-verify the pinned sources
         run: make fetch
+
+  linux:
+    name: build and verify (aarch64-unknown-linux-musl)
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install jaq
+        run: |
+          sh scripts/install-jaq.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the release archive
+        run: make build TARGET=aarch64-unknown-linux-musl
+      - name: Verify the archive, including HTTPS
+        run: make verify TARGET=aarch64-unknown-linux-musl

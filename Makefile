@@ -29,6 +29,13 @@ ZLIB_ARCHIVE_URL ?= $(shell sh scripts/source-lock.sh zlib url)
 ZLIB_ARCHIVE_SHA256 ?= $(shell sh scripts/source-lock.sh zlib sha256)
 GIT_SOURCE_DIR ?= src/git-$(GIT_VERSION)
 RUST_CHANNEL := $(shell jaq --from toml -er '.toolchain.channel' rust-toolchain.toml)
+RUSTLS_FFI_URL ?= $(shell sh scripts/source-lock.sh rustls-ffi url)
+RUSTLS_FFI_SHA256 ?= $(shell sh scripts/source-lock.sh rustls-ffi sha256)
+CURL_ARCHIVE_URL ?= $(shell sh scripts/source-lock.sh curl url)
+CURL_ARCHIVE_SHA256 ?= $(shell sh scripts/source-lock.sh curl sha256)
+RUSTLS_FFI_CRATE ?= src/$(notdir $(RUSTLS_FFI_URL))
+CURL_ARCHIVE ?= src/$(notdir $(CURL_ARCHIVE_URL))
+TLS_DIR ?= dist/tls-$(TARGET)
 
 MACOS_CFLAGS ?= -O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong
 MACOS_LDFLAGS ?= -flto -Wl,-dead_strip
@@ -44,6 +51,9 @@ lint:
 	sh -n tests/cow-worktree.sh
 	sh -n scripts/archive.sh
 	sh -n scripts/audit-release.sh
+	sh -n scripts/build-tls.sh
+	sh -n scripts/check-rustls-graph.sh
+	sh -n scripts/fetch-input.sh
 	sh -n scripts/download-git-source.sh
 	sh -n scripts/package.sh
 	sh -n scripts/qualify-binaries.sh
@@ -51,12 +61,15 @@ lint:
 	sh -n scripts/source-lock.sh
 	sh -n scripts/verify-archive.sh
 	sh -n test/runtime.sh
+	sh -n tests/https-remote.sh
 	sh scripts/source-lock.sh check
 	sh scripts/audit-release.sh
 	python3 -B tests/require-green-ci.py
 
 fetch:
 	sh scripts/download-git-source.sh
+	sh scripts/fetch-input.sh rustls-ffi src >/dev/null
+	sh scripts/fetch-input.sh curl src >/dev/null
 
 build:
 	$(MAKE) compile TARGET=$(TARGET)
@@ -102,6 +115,10 @@ build-linux:
 			--build-arg=ZLIB_VERSION=$(ZLIB_VERSION) \
 			--build-arg=ZLIB_ARCHIVE_URL=$(ZLIB_ARCHIVE_URL) \
 			--build-arg=ZLIB_ARCHIVE_SHA256=$(ZLIB_ARCHIVE_SHA256) \
+			--build-arg=RUSTLS_FFI_URL=$(RUSTLS_FFI_URL) \
+			--build-arg=RUSTLS_FFI_SHA256=$(RUSTLS_FFI_SHA256) \
+			--build-arg=CURL_ARCHIVE_URL=$(CURL_ARCHIVE_URL) \
+			--build-arg=CURL_ARCHIVE_SHA256=$(CURL_ARCHIVE_SHA256) \
 			--target=artifacts \
 			--output=type=local,dest=$(BIN_DIR) \
 			.; \
@@ -112,9 +129,10 @@ build-linux:
 			test -L "$(BIN_DIR)/bin/$$helper"; \
 			test "$$(readlink "$(BIN_DIR)/bin/$$helper")" = git; \
 		done; \
-		for program in git-shell git-sh-i18n--envsubst; do \
+		for program in git-shell git-sh-i18n--envsubst git-remote-http; do \
 			test -x "$(BIN_DIR)/libexec/git-core/$$program"; \
 		done; \
+		test "$$(readlink "$(BIN_DIR)/libexec/git-core/git-remote-https")" = git-remote-http; \
 		for lib in git-submodule git-sh-setup git-sh-i18n; do \
 			case "$$lib" in \
 				git-submodule) test -x "$(BIN_DIR)/libexec/git-core/$$lib" ;; \
@@ -132,7 +150,7 @@ build-linux:
 		for template in hooks info/exclude description; do \
 			test -e "$(BIN_DIR)/share/git-core/templates/$$template"; \
 		done; \
-		for forbidden in git-cvsserver git-lfs git-filter-repo git-remote-http git-remote-https; do \
+		for forbidden in git-cvsserver git-lfs git-filter-repo git-remote-ftp git-remote-ftps git-http-push; do \
 			test ! -e "$(BIN_DIR)/bin/$$forbidden"; \
 			test ! -e "$(BIN_DIR)/libexec/git-core/$$forbidden"; \
 		done; \
@@ -155,6 +173,13 @@ build-macos:
 		strip="$$(xcrun --sdk macosx --find strip)"; \
 		jobs="$$(sysctl -n hw.ncpu)"; \
 		test -n "$(RUST_CHANNEL)"; \
+		tls_prefix="$$(pwd -P)/$(TLS_DIR)/prefix"; \
+		CC="$$cc" AR="$$ar" RANLIB="$$ranlib" \
+		CPPFLAGS="-isysroot $$sdkroot" CFLAGS="-O2 -pipe -fstack-protector-strong" \
+		LDFLAGS="-isysroot $$sdkroot" RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" \
+			sh scripts/build-tls.sh $(TARGET) "$(RUSTLS_FFI_CRATE)" "$(CURL_ARCHIVE)" \
+			"$(TLS_DIR)/work" "$$tls_prefix"; \
+		curl_libs="$$(sh "$$tls_prefix/bin/curl-config" --static-libs)"; \
 		RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" $(MAKE) -C "$(GIT_SOURCE_DIR)" -j"$$jobs" \
 			CC="$$cc" \
 			AR="$$ar" \
@@ -163,7 +188,8 @@ build-macos:
 			CPPFLAGS="-isysroot $$sdkroot" \
 			CFLAGS="$(MACOS_CFLAGS)" \
 			LDFLAGS="$(MACOS_LDFLAGS) -isysroot $$sdkroot" \
-			NO_CURL=YesPlease \
+			CURL_CFLAGS="-I$$tls_prefix/include" \
+			CURL_LDFLAGS="$$curl_libs" \
 			NO_DARWIN_PORTS=YesPlease \
 			NO_EXPAT=YesPlease \
 			NO_GETTEXT=YesPlease \
@@ -182,10 +208,11 @@ build-macos:
 			git-submodule \
 			git-sh-setup \
 			git-sh-i18n \
-			git-sh-i18n--envsubst; \
+			git-sh-i18n--envsubst \
+			git-remote-http; \
 		"$$cc" --version | sed -n '1p'; \
 		"$(GIT_SOURCE_DIR)/git" --version; \
-		"$$strip" -S -x "$(GIT_SOURCE_DIR)/git" "$(GIT_SOURCE_DIR)/git-shell" "$(GIT_SOURCE_DIR)/scalar" "$(GIT_SOURCE_DIR)/git-sh-i18n--envsubst"; \
+		"$$strip" -S -x "$(GIT_SOURCE_DIR)/git" "$(GIT_SOURCE_DIR)/git-shell" "$(GIT_SOURCE_DIR)/scalar" "$(GIT_SOURCE_DIR)/git-sh-i18n--envsubst" "$(GIT_SOURCE_DIR)/git-remote-http"; \
 		rm -rf "$(BIN_DIR)"; \
 		mkdir -p "$(BIN_DIR)/bin" "$(BIN_DIR)/libexec/git-core" "$(BIN_DIR)/share/git-core"; \
 		src="$(GIT_SOURCE_DIR)"; \
@@ -196,10 +223,11 @@ build-macos:
 		for helper in git-receive-pack git-upload-archive git-upload-pack; do \
 			ln -s git "$(BIN_DIR)/bin/$$helper"; \
 		done; \
-		for program in git-shell git-sh-i18n--envsubst; do \
+		for program in git-shell git-sh-i18n--envsubst git-remote-http; do \
 			test -x "$$src/$$program"; \
 			cp -p "$$src/$$program" "$(BIN_DIR)/libexec/git-core/$$program"; \
 		done; \
+		ln -s git-remote-http "$(BIN_DIR)/libexec/git-core/git-remote-https"; \
 		test -x "$$src/git-submodule"; \
 		cp -p "$$src/git-submodule" "$(BIN_DIR)/libexec/git-core/git-submodule"; \
 		for lib in git-sh-setup git-sh-i18n; do \

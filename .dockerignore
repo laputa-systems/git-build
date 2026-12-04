@@ -4,4 +4,6 @@
 !test/
 !test/runtime.sh
 !scripts/
+!scripts/build-tls.sh
+!scripts/check-rustls-graph.sh
 !scripts/qualify-binaries.sh
