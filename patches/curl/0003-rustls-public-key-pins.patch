@@ -1,0 +1,244 @@
+From 1cbfbad214d3f11dcd0eec46bc612460639e9c2e Mon Sep 17 00:00:00 2001
+From: Joshua Li <joshuarli98@gmail.com>
+Date: Wed, 2 Dec 2026 09:18:37 -0800
+Subject: [PATCH] fix(rustls): enforce pinned public keys
+
+Pinned transfers must not silently proceed without checking the peer key. Use the owned SHA-256 provider when available and reject unsupported explicit pin options before connecting.
+
+On x86_64 musl, the marker-enabled build matched the mbedTLS reference for hash and DER pins, changed pin options, and distinct HTTPS proxy and origin pins, including with verification disabled. A stock-header build rejected requested pins and completed unpinned transfers. Existing HTTP pytest additions and other platforms remain unverified.
+---
+ lib/vtls/rustls.c             | 57 +++++++++++++++++++++++++++++++++++
+ src/config2setopts.c          | 16 ++++++----
+ tests/http/test_10_proxy.py   | 27 +++++++++++++++++
+ tests/http/test_17_ssl_use.py | 45 +++++++++++++++++++++++++--
+ 4 files changed, 137 insertions(+), 8 deletions(-)
+
+diff --git a/lib/vtls/rustls.c b/lib/vtls/rustls.c
+index d706b720e..852b8713b 100644
+--- a/lib/vtls/rustls.c
++++ b/lib/vtls/rustls.c
+@@ -79,6 +79,51 @@ static CURLcode map_error(const rustls_result r)
+   }
+ }
+ 
++#if defined(RUSTLS_FFI_GRAVIOLA_SHA256) && RUSTLS_FFI_GRAVIOLA_SHA256
++static CURLcode cr_sha256sum(const unsigned char *input, size_t inputlen,
++                            unsigned char *output, size_t outputlen)
++{
++  return rustls_graviola_sha256(input, inputlen, output, outputlen) ==
++    RUSTLS_RESULT_OK ? CURLE_OK : CURLE_BAD_FUNCTION_ARGUMENT;
++}
++
++static CURLcode cr_verify_pinned(struct Curl_cfilter *cf,
++                                 struct Curl_easy *data,
++                                 const struct rustls_connection *rconn)
++{
++  const struct ssl_filter_config *config = Curl_ssl_cf_get_filter_config(cf);
++  const rustls_certificate *cert;
++  const unsigned char *der;
++  size_t derlen;
++  struct Curl_X509certificate parsed;
++  const struct Curl_asn1Element *pubkey;
++  CURLcode result;
++
++  if(!config->pinned_key)
++    return CURLE_OK;
++
++  cert = rustls_connection_get_peer_certificate(rconn, 0);
++  if(!cert || rustls_certificate_get_der(cert, &der, &derlen) !=
++     RUSTLS_RESULT_OK || !der || !derlen ||
++     Curl_parseX509(&parsed, der, der + derlen)) {
++    failf(data, "SSL: failed retrieving public key from server certificate");
++    return CURLE_SSL_PINNEDPUBKEYNOTMATCH;
++  }
++
++  pubkey = &parsed.subjectPublicKeyInfo;
++  if(!pubkey->header || pubkey->end <= pubkey->header) {
++    failf(data, "SSL: failed retrieving public key from server certificate");
++    return CURLE_SSL_PINNEDPUBKEYNOTMATCH;
++  }
++
++  result = Curl_pin_peer_pubkey(data, config->pinned_key, pubkey->header,
++                               (size_t)(pubkey->end - pubkey->header));
++  if(result)
++    failf(data, "SSL: public key does not match pinned public key");
++  return result;
++}
++#endif
++
+ static void rustls_failf(struct Curl_easy *data, const rustls_result rr,
+                          const char *msg)
+ {
+@@ -1363,6 +1408,11 @@ static CURLcode cr_connect(struct Curl_cfilter *cf, struct Curl_easy *data,
+         return tmperr;
+       }
+       /* REALLY Done with the handshake. */
++#if defined(RUSTLS_FFI_GRAVIOLA_SHA256) && RUSTLS_FFI_GRAVIOLA_SHA256
++      result = cr_verify_pinned(cf, data, rconn);
++      if(result)
++        return result;
++#endif
+       {
+ #ifdef CURLVERBOSE
+         const uint16_t proto = rustls_connection_get_protocol_version(rconn);
+@@ -1594,6 +1644,9 @@ const struct Curl_ssl Curl_ssl_rustls = {
+   SSLSUPP_CA_PATH |
+ #endif
+   SSLSUPP_HTTPS_PROXY |
++#if defined(RUSTLS_FFI_GRAVIOLA_SHA256) && RUSTLS_FFI_GRAVIOLA_SHA256
++  SSLSUPP_PINNEDPUBKEY |
++#endif
+   SSLSUPP_CIPHER_LIST |
+   SSLSUPP_TLS13_CIPHERSUITES |
+   SSLSUPP_CERTINFO |
+@@ -1616,7 +1669,11 @@ const struct Curl_ssl Curl_ssl_rustls = {
+   NULL,                            /* set_engine */
+   NULL,                            /* set_engine_default */
+   NULL,                            /* engines_list */
++#if defined(RUSTLS_FFI_GRAVIOLA_SHA256) && RUSTLS_FFI_GRAVIOLA_SHA256
++  cr_sha256sum,                    /* sha256sum */
++#else
+   NULL,                            /* sha256sum */
++#endif
+   cr_recv,                         /* recv decrypted data */
+   cr_send,                         /* send data to encrypt */
+   NULL,                            /* get_channel_binding */
+diff --git a/src/config2setopts.c b/src/config2setopts.c
+index 736cdd3db..ebb798203 100644
+--- a/src/config2setopts.c
++++ b/src/config2setopts.c
+@@ -389,16 +389,20 @@ static CURLcode ssl_setopts(struct OperationConfig *config, CURL *curl)
+ 
+   if(config->pinnedpubkey) {
+     MY_SETOPT_STR(curl, CURLOPT_PINNEDPUBLICKEY, config->pinnedpubkey);
+-    if(result)
+-      warnf("ignoring %s, not supported by libcurl with %s",
+-            "--pinnedpubkey", ssl_backend());
++    if(result) {
++      errorf("%s is not supported by libcurl with %s",
++             "--pinnedpubkey", ssl_backend());
++      return CURLE_FAILED_INIT;
++    }
+   }
+   if(config->proxy_pinnedpubkey) {
+     MY_SETOPT_STR(curl, CURLOPT_PROXY_PINNEDPUBLICKEY,
+                   config->proxy_pinnedpubkey);
+-    if(result)
+-      warnf("ignoring %s, not supported by libcurl with %s",
+-            "--proxy-pinnedpubkey", ssl_backend());
++    if(result) {
++      errorf("%s is not supported by libcurl with %s",
++             "--proxy-pinnedpubkey", ssl_backend());
++      return CURLE_FAILED_INIT;
++    }
+   }
+ 
+   if(config->ssl_ec_curves)
+diff --git a/tests/http/test_10_proxy.py b/tests/http/test_10_proxy.py
+index da02cb08f..c1dc13a4d 100644
+--- a/tests/http/test_10_proxy.py
++++ b/tests/http/test_10_proxy.py
+@@ -263,6 +263,33 @@ class TestProxy:
+         else:
+             assert r.total_connects == 2
+ 
++    @pytest.mark.skipif(condition=not Env.have_ssl_curl(), reason="curl without SSL")
++    @pytest.mark.skipif(condition=not Env.have_nghttpx(), reason="no nghttpx available")
++    def test_10_09a_origin_and_proxy_pins(self, env: Env, httpd, nghttpx_fwd):
++        origin = env.get_credentials(env.domain1)
++        proxy = env.get_credentials(env.proxy_domain)
++        assert origin and proxy
++        curl = CurlClient(env=env)
++        url = f'https://localhost:{env.https_port}/data.json'
++        proxy_args = curl.get_proxy_args(tunnel=True, proto='http/1.1')
++        origin_pin = f'sha256//{origin.pub_sha256_b64()}'
++        proxy_pin = f'sha256//{proxy.pub_sha256_b64()}'
++
++        def get(origin_key, proxy_key):
++            return curl.http_get(url=url, alpn_proto='http/1.1', extra_args=[
++                *proxy_args, '--insecure', '--proxy-insecure',
++                '--pinnedpubkey', origin_key, '--proxy-pinnedpubkey', proxy_key,
++            ])
++
++        matched = get(origin_pin, proxy_pin)
++        if matched.exit_code == 2:
++            pytest.skip('TLS backend does not support public key pinning')
++        assert matched.exit_code == 0, matched.dump_logs()
++        bad_origin = get('sha256//ffff', proxy_pin)
++        assert bad_origin.exit_code == 90, bad_origin.dump_logs()
++        bad_proxy = get(origin_pin, 'sha256//ffff')
++        assert bad_proxy.exit_code == 90, bad_proxy.dump_logs()
++
+     @pytest.mark.skipif(condition=not Env.have_ssl_curl(), reason="curl without SSL")
+     @pytest.mark.parametrize("tunnel", Env.http_h1_h2_protos())
+     @pytest.mark.skipif(condition=not Env.have_nghttpx(), reason="no nghttpx available")
+diff --git a/tests/http/test_17_ssl_use.py b/tests/http/test_17_ssl_use.py
+index 46b16dc46..c4b4c6581 100644
+--- a/tests/http/test_17_ssl_use.py
++++ b/tests/http/test_17_ssl_use.py
+@@ -32,6 +32,7 @@ from dataclasses import dataclass
+ from typing import ClassVar, Dict, List
+ 
+ import pytest
++from cryptography.hazmat.primitives import serialization
+ from testenv import CurlClient, Env, LocalClient
+ 
+ log = logging.getLogger(__name__)
+@@ -554,8 +555,6 @@ class TestSSLUse:
+ 
+     @pytest.mark.parametrize("proto", Env.http_protos())
+     def test_17_19_wrong_pin(self, env: Env, proto, httpd, nghttpx):
+-        if env.curl_uses_lib('rustls-ffi'):
+-            pytest.skip('TLS backend ignores --pinnedpubkey')
+         curl = CurlClient(env=env)
+         url = f'https://{env.authority_for(env.domain1, proto)}/curltest/sslinfo'
+         r = curl.http_get(url=url, alpn_proto=proto, extra_args=[
+@@ -576,6 +575,48 @@ class TestSSLUse:
+         # expect NOT_IMPLEMENTED or OK
+         assert r.exit_code in [0, 2], f'{r.dump_logs()}'
+ 
++    @pytest.mark.parametrize('encoding', [serialization.Encoding.DER,
++                                         serialization.Encoding.PEM])
++    def test_17_20a_pin_file_and_insecure(self, env: Env, httpd, tmp_path, encoding):
++        creds = env.get_credentials(env.domain1)
++        assert creds
++        pubkey = creds.certificate.public_key().public_bytes(
++            encoding, serialization.PublicFormat.SubjectPublicKeyInfo
++        )
++        good = tmp_path / 'good.der'
++        bad = tmp_path / 'bad.der'
++        good.write_bytes(pubkey)
++        bad.write_bytes(b'not a public key')
++        url = f'https://{env.authority_for(env.domain1, "http/1.1")}/curltest/sslinfo'
++        curl = CurlClient(env=env)
++        matched = curl.http_get(url=url, alpn_proto='http/1.1', extra_args=[
++            '--insecure', '--pinnedpubkey', str(good)
++        ])
++        if matched.exit_code == 2:
++            pytest.skip('TLS backend does not support public key pinning')
++        assert matched.exit_code == 0, matched.dump_logs()
++        mismatch = curl.http_get(url=url, alpn_proto='http/1.1', extra_args=[
++            '--insecure', '--pinnedpubkey', str(bad)
++        ])
++        assert mismatch.exit_code == 90, mismatch.dump_logs()
++
++    def test_17_20b_changed_pin_is_not_reused(self, env: Env, httpd):
++        creds = env.get_credentials(env.domain1)
++        assert creds
++        url = f'https://{env.domain1}:{env.https_port}/curltest/sslinfo'
++        args = [env.curl, '-q', '-sS', '--noproxy', '*', '--insecure',
++                '--resolve', f'{env.domain1}:{env.https_port}:127.0.0.1',
++                '--pinnedpubkey', f'sha256//{creds.pub_sha256_b64()}']
++        probe = subprocess.run([*args, url], capture_output=True, timeout=10)
++        if probe.returncode == 2:
++            pytest.skip('TLS backend does not support public key pinning')
++        assert probe.returncode == 0, probe.stderr
++        changed = subprocess.run([*args, url, '--next', '--noproxy', '*', '--insecure',
++                                  '--resolve', f'{env.domain1}:{env.https_port}:127.0.0.1',
++                                  '--pinnedpubkey', 'sha256//ffff', url],
++                                 capture_output=True, timeout=10)
++        assert changed.returncode == 90, changed.stderr
++
+     @pytest.mark.skipif(condition=not Env.have_openssl(), reason="needs openssl command")
+     def test_17_21_capath_valid(self, env: Env, httpd):
+         proto = 'http/1.1'

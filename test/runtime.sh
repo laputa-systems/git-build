@@ -60,6 +60,7 @@ check_linkage "$git"
 check_linkage "$bin_dir/git-shell"
 check_linkage "$bin_dir/scalar"
 check_linkage "$exec_dir/git-sh-i18n--envsubst"
+check_linkage "$exec_dir/git-remote-http"
 
 test -x "$bin_dir/git-shell"
 test ! -L "$bin_dir/git-shell"
@@ -87,7 +88,7 @@ test -x "$exec_dir/git-sh-i18n--envsubst"
 test ! -L "$exec_dir/git-sh-i18n--envsubst"
 test -d "$prefix_dir/share/git-core/templates/hooks"
 
-for omitted in git-cvsserver git-lfs git-filter-repo git-remote-http git-remote-https; do
+for omitted in git-cvsserver git-lfs git-filter-repo git-remote-ftp git-remote-ftps git-http-push; do
     test ! -e "$bin_dir/$omitted"
     test ! -e "$exec_dir/$omitted"
 done
@@ -148,14 +149,7 @@ done
 mkdir -p "$XDG_CONFIG_HOME/git"
 : > "$XDG_CONFIG_HOME/git/config"
 
-if GIT_TERMINAL_PROMPT=0 git ls-remote https://127.0.0.1/no-such-repo.git 2>"$test_home/https.err"; then
-    echo "https remote unexpectedly succeeded without curl support" >&2
-    exit 1
-fi
-grep -q "remote helper" "$test_home/https.err" || {
-    echo "https failure does not name the missing remote helper" >&2
-    exit 1
-}
+sh "$script_dir/../tests/https-remote.sh" "$prefix_dir"
 
 git config --global user.name "Joshua Li"
 git config --global user.email joshuarli98@gmail.com

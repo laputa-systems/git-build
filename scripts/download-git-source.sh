@@ -28,6 +28,7 @@ test -f "$staged_dir/Makefile"
 patch -d "$staged_dir" -p1 < "$repo_root/patches/owned-help.patch"
 patch -d "$staged_dir" -p1 < "$repo_root/patches/runtime-prefix-realpath.patch"
 patch -F 0 -d "$staged_dir" -p1 < "$repo_root/patches/worktree-cow.patch"
+patch -F 0 -d "$staged_dir" -p1 < "$repo_root/patches/http-native-ca.patch"
 
 # These headers are the only build metadata normally generated from the
 # Documentation tree. Generate them while the complete release archive is
@@ -112,16 +113,14 @@ done
 
 rm -rf "$staged_dir/.depend"
 
+# git-remote-http needs remote-curl.c, http.c, http-walker.c and
+# git-curl-compat.h; the HTTP server, dumb fetch and push programs are omitted.
 rm -f \
     "$staged_dir/daemon.c" \
-    "$staged_dir/git-curl-compat.h" \
     "$staged_dir/http-backend.c" \
     "$staged_dir/http-fetch.c" \
     "$staged_dir/http-push.c" \
-    "$staged_dir/http-walker.c" \
-    "$staged_dir/http.c" \
-    "$staged_dir/imap-send.c" \
-    "$staged_dir/remote-curl.c"
+    "$staged_dir/imap-send.c"
 
 for file in \
     "$staged_dir"/git-*.perl \

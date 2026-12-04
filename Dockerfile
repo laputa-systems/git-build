@@ -2,7 +2,7 @@
 
 FROM ghcr.io/joshuarli/musl-toolchain@sha256:f088acc11e8573ebee6a0b15c151c1f172ad5dfe902eea0d821830048035b8dd AS build
 
-RUN apk add --no-cache linux-headers=7.0.0-r1
+RUN apk add --no-cache linux-headers=7.0.0-r1 patch=2.8.1-r0
 
 ARG RUST_CHANNEL
 ARG RUST_TARGET
@@ -17,8 +17,14 @@ ARG GIT_ARCHIVE_SHA256
 ARG ZLIB_VERSION
 ARG ZLIB_ARCHIVE_URL
 ARG ZLIB_ARCHIVE_SHA256
+ARG RUSTLS_FFI_URL
+ARG RUSTLS_FFI_SHA256
+ARG CURL_ARCHIVE_URL
+ARG CURL_ARCHIVE_SHA256
 RUN test -n "$GIT_VERSION" && test -n "$GIT_ARCHIVE_URL" && test -n "$GIT_ARCHIVE_SHA256" \
-    && test -n "$ZLIB_VERSION" && test -n "$ZLIB_ARCHIVE_URL" && test -n "$ZLIB_ARCHIVE_SHA256"
+    && test -n "$ZLIB_VERSION" && test -n "$ZLIB_ARCHIVE_URL" && test -n "$ZLIB_ARCHIVE_SHA256" \
+    && test -n "$RUSTLS_FFI_URL" && test -n "$RUSTLS_FFI_SHA256" \
+    && test -n "$CURL_ARCHIVE_URL" && test -n "$CURL_ARCHIVE_SHA256"
 
 # BuildKit fetches and unpacks the pinned release archives from sources.lock.json.
 # Their SHA-256 keeps the sources immutable without putting a downloader or CA
@@ -37,12 +43,29 @@ RUN set -eux; \
         ./configure --static --prefix=/opt/zlib; \
     make -j"$(getconf _NPROCESSORS_ONLN)" install
 
+# git-remote-http links a static libcurl whose TLS backend is rustls-ffi with
+# the laputa-systems/graviola provider. Cargo fetches the locked crates and
+# the pinned Graviola fork revision; scripts/check-rustls-graph.sh rejects any
+# other crypto provider or OpenSSL binding.
+ADD --checksum=sha256:${RUSTLS_FFI_SHA256} ${RUSTLS_FFI_URL} /src/rustls-ffi.crate
+ADD --checksum=sha256:${CURL_ARCHIVE_SHA256} ${CURL_ARCHIVE_URL} /src/curl.tar.xz
+COPY --from=git-patches /rustls-ffi/ /tls/patches/rustls-ffi/
+COPY --from=git-patches /curl/ /tls/patches/curl/
+COPY scripts/build-tls.sh scripts/check-rustls-graph.sh /tls/scripts/
+RUN CC="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind" \
+    CPPFLAGS="-I/opt/zlib/include" \
+    CFLAGS="-O2 -pipe -fstack-protector-strong" \
+    LDFLAGS="-L/opt/zlib/lib -L/opt/llvm-musl/lib" \
+    sh /tls/scripts/build-tls.sh "$RUST_TARGET" /src/rustls-ffi.crate /src/curl.tar.xz /tmp/tls /opt/tls
+
 WORKDIR /src/git-${GIT_VERSION}
 
 COPY --from=git-patches /owned-help.patch /tmp/owned-help.patch
 COPY --from=git-patches /runtime-prefix-realpath.patch /tmp/runtime-prefix-realpath.patch
 COPY --from=git-patches /worktree-cow.patch /tmp/worktree-cow.patch
-RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch /tmp/worktree-cow.patch
+COPY --from=git-patches /http-native-ca.patch /tmp/http-native-ca.patch
+RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch /tmp/worktree-cow.patch \
+    /tmp/http-native-ca.patch
 
 # musl does not expose REG_STARTEND; use Git's compatibility regex. The
 # builder's default clang config links its bundled libc.a; compile and link
@@ -51,6 +74,7 @@ RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch /tmp/work
 RUN set -eux; \
     cc="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind"; \
     mkdir /trace; \
+    curl_libs="$(sh /opt/tls/bin/curl-config --static-libs)"; \
     make -j"$(getconf _NPROCESSORS_ONLN)" \
         CC="$cc" \
         AR="$AR" \
@@ -59,7 +83,8 @@ RUN set -eux; \
         RUST_TARGETS="$RUST_TARGET" \
         CFLAGS="-O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong -I/opt/zlib/include" \
         LDFLAGS="-static-pie -flto -Wl,--gc-sections -Wl,--trace -L/opt/zlib/lib -L/opt/llvm-musl/lib" \
-        NO_CURL=YesPlease \
+        CURL_CFLAGS="-I/opt/tls/include" \
+        CURL_LDFLAGS="$curl_libs" \
         NO_EXPAT=YesPlease \
         NO_GETTEXT=YesPlease \
         NO_GITWEB=YesPlease \
@@ -77,11 +102,12 @@ RUN set -eux; \
         git-sh-setup \
         git-sh-i18n \
         git-sh-i18n--envsubst \
+        git-remote-http \
         > /tmp/build.log 2>&1 || { tail -n 100 /tmp/build.log >&2; exit 1; }; \
     grep '^/' /tmp/build.log | LC_ALL=C sort -u > /trace/linker-trace; \
     test -s /trace/linker-trace; \
     ./git --version; \
-    llvm-strip --strip-unneeded git git-shell scalar git-sh-i18n--envsubst; \
+    llvm-strip --strip-unneeded git git-shell scalar git-sh-i18n--envsubst git-remote-http; \
     mkdir -p /out/bin /out/libexec/git-core /out/share/git-core; \
     for program in git git-shell scalar; do \
         test -x "$program"; \
@@ -90,10 +116,11 @@ RUN set -eux; \
     for helper in git-receive-pack git-upload-archive git-upload-pack; do \
         ln -s git "/out/bin/$helper"; \
     done; \
-    for program in git-shell git-sh-i18n--envsubst git-submodule; do \
+    for program in git-shell git-sh-i18n--envsubst git-submodule git-remote-http; do \
         test -x "$program"; \
         install -m 755 "$program" "/out/libexec/git-core/$program"; \
     done; \
+    ln -s git-remote-http /out/libexec/git-core/git-remote-https; \
     for lib in git-sh-setup git-sh-i18n; do \
         test -s "$lib"; \
         install -m 644 "$lib" "/out/libexec/git-core/$lib"; \
@@ -108,7 +135,7 @@ RUN set -eux; \
     mkdir -p /out/share/git-core/templates; \
     (cd templates/blt && tar cf - .) | (cd /out/share/git-core/templates && tar xf -); \
     rm -rf templates/blt templates/boilerplates.made; \
-    for helper in git git-shell scalar; do \
+    for helper in git git-shell scalar git-remote-http; do \
         test -z "$(ldd "$helper" 2>&1 | grep -F '=>' || true)"; \
     done
 

@@ -48,6 +48,17 @@ test -x "$exec_dir/git-shell" || fail "$exec_dir/git-shell is missing"
 test ! -L "$exec_dir/git-shell" || fail "exec-dir git-shell must be a file, not a symlink"
 test -x "$exec_dir/git-sh-i18n--envsubst" || fail "$exec_dir/git-sh-i18n--envsubst is missing"
 test ! -L "$exec_dir/git-sh-i18n--envsubst" || fail "git-sh-i18n--envsubst must be a separate executable, not a symlink"
+test -x "$exec_dir/git-remote-http" || fail "$exec_dir/git-remote-http is missing"
+test ! -L "$exec_dir/git-remote-http" || fail "git-remote-http must be a separate executable, not a symlink"
+test -L "$exec_dir/git-remote-https" || fail "$exec_dir/git-remote-https must be a symlink to git-remote-http"
+target=$(readlink "$exec_dir/git-remote-https")
+test "$target" = git-remote-http || fail "$exec_dir/git-remote-https links to $target, want git-remote-http"
+# The helper's TLS stack is rustls-ffi with Graviola from the
+# laputa-systems/graviola git checkout (scripts/check-rustls-graph.sh).
+grep -a -q 'rustls-ffi/[0-9]' "$exec_dir/git-remote-http" \
+    || fail "git-remote-http does not embed rustls-ffi"
+grep -a -q '/git/checkouts/graviola-' "$exec_dir/git-remote-http" \
+    || fail "git-remote-http does not embed Graviola from the git fork checkout"
 test -x "$exec_dir/git-submodule" || fail "$exec_dir/git-submodule is missing"
 test ! -L "$exec_dir/git-submodule" || fail "git-submodule must be a file, not a symlink"
 for lib in git-sh-setup git-sh-i18n; do
@@ -69,7 +80,7 @@ done
 test -d "$prefix_dir/share/git-core/templates/hooks" || fail "share/git-core/templates/hooks is missing"
 test -e "$prefix_dir/share/git-core/templates/info/exclude" || fail "share/git-core/templates/info/exclude is missing"
 
-for omitted in git-cvsserver git-lfs git-filter-repo git-remote-http git-remote-https; do
+for omitted in git-cvsserver git-lfs git-filter-repo git-remote-ftp git-remote-ftps git-http-push; do
     test ! -e "$bin_dir/$omitted" || fail "$bin_dir/$omitted must be absent"
     test ! -e "$exec_dir/$omitted" || fail "$exec_dir/$omitted must be absent"
 done
@@ -101,7 +112,7 @@ if [ "$kind" = "elf" ]; then
         x86_64|amd64) host_arch=x86_64 ;;
     esac
 
-    for bin in "$git" "$shell" "$bin_dir/scalar"; do
+    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http"; do
         name=$(basename "$bin")
         headers=$(readelf -lW "$bin")
         dynamic=$(readelf -dW "$bin" 2>/dev/null || true)
@@ -153,7 +164,7 @@ else
     command -v otool >/dev/null || fail "otool is required to qualify macOS binaries"
     command -v codesign >/dev/null || fail "codesign is required to qualify macOS binaries"
 
-    for bin in "$git" "$shell" "$bin_dir/scalar"; do
+    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http"; do
         name=$(basename "$bin")
         mh=$(otool -hv "$bin")
         echo "$mh" | grep -q "ARM64" || fail "$bin is not arm64"
@@ -164,8 +175,11 @@ else
         major=${build_version%%.*}
         test "$major" -ge 15 2>/dev/null || fail "$bin minos $build_version is below the 15.0 floor"
 
-        bad_libs=$(otool -L "$bin" | sed '1d' | awk '$1 !~ /^\/(usr\/lib|System\/Library)\// { print $1 }')
+        libs=$(otool -L "$bin")
+        bad_libs=$(printf '%s\n' "$libs" | sed '1d' | awk '$1 !~ /^\/(usr\/lib|System\/Library)\// { print $1 }')
         test -z "$bad_libs" || fail "$bin links non-system libraries: $bad_libs"
+        tls_libs=$(printf '%s\n' "$libs" | sed '1d' | awk '$1 ~ /lib(ssl|crypto|curl)[.0-9]*\.dylib$/ { print $1 }')
+        test -z "$tls_libs" || fail "$bin links a system TLS or curl library: $tls_libs"
 
         codesign -v "$bin" 2>/dev/null || fail "$bin signature is invalid"
         note "$name: Mach-O arm64 PIE, minos $build_version, system-only dylibs, signature valid"

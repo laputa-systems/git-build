@@ -68,19 +68,26 @@ check_exec_path "$work/links/git"
 check_templates "$work/links/git"
 
 # The exec-path listing powers command resolution and `git help`; it must
-# expose the shipped helpers. remote-https cannot appear: this build has no
-# curl by product decision, so no remote helper binaries exist.
+# expose the shipped helpers, including the HTTPS remote helper.
 listing=$("$git" help -a 2>/dev/null || true)
 printf '%s\n' "$listing" | grep -qw "submodule" \
     || fail "git help -a does not list the exec-path git-submodule helper"
-for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst; do
+for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst git-remote-http git-remote-https; do
     test -e "$exec_dir/$helper" || fail "exec-path listing lacks $helper"
 done
-if printf '%s\n' "$listing" | grep -q "remote-https"; then
-    fail "git help -a lists remote-https, which requires curl"
+if [ -e "$bin_dir/git-remote-https" ] || [ -e "$bin_dir/git-remote-http" ]; then
+    fail "remote helpers belong in the exec path, not bin/"
 fi
-if [ -e "$exec_dir/git-remote-https" ] || [ -e "$bin_dir/git-remote-https" ]; then
-    fail "remote-https must be absent without curl"
+# A relocated or symlinked git must still find its HTTPS helper. Nothing
+# listens on the loopback discard port, so the helper fails to connect.
+if GIT_TERMINAL_PROMPT=0 "$work/links/git" ls-remote https://127.0.0.1:9/fixture.git \
+    >/dev/null 2>"$work/https.err"; then
+    fail "ls-remote to a closed loopback port unexpectedly succeeded"
 fi
+if grep -q "remote helper" "$work/https.err"; then
+    fail "symlinked git could not find git-remote-https"
+fi
+grep -q "unable to access" "$work/https.err" \
+    || fail "symlinked git did not reach the HTTPS transport: $(cat "$work/https.err")"
 
 printf 'relocatable layout verified for %s\n' "$prefix_dir"

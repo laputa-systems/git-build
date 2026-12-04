@@ -4,7 +4,10 @@
 
 Minimal Git for macOS arm64 and static Linux musl. Linux builds in the shared musl-toolchain image
 (clang, musl and zlib built without GCC) and ships hardened static PIE; macOS uses system Clang and keeps
-iconv for filename normalization. Both omit HTTPS/cURL, Expat, gettext, Perl,
+iconv for filename normalization. Both ship HTTPS through `git-remote-http`,
+linked against a static libcurl (HTTP and HTTPS only) whose TLS backend is
+rustls-ffi with the `laputa-systems/graviola` provider; `scripts/build-tls.sh`
+builds it on both platforms. Both omit Expat, gettext, Perl,
 Python, Tcl/Tk, and Gitweb. Linux uses musl's built-in iconv for checkout
 encoding. Both build Git's Rust static library with the
 channel pinned in `rust-toolchain.toml`. macOS uses rustup and the Linux
@@ -25,9 +28,12 @@ sh test/runtime.sh                # needs Python 3 and GIT_BIN_DIR=<prefix>/bin
 
 Invariants: `sources.lock.json` is the only place the Git and zlib versions,
 URLs, and digests are written; `scripts/source-lock.sh` reads it with `jaq` for
-`Makefile`, `Dockerfile` build arguments, `scripts/*`, and `test/runtime.sh`. Every target ships the same relocatable prefix: `bin/` with `git`, `git-shell`, `scalar`, and `git-receive-pack`/`git-upload-archive`/`git-upload-pack` symlinks to `git`; `libexec/git-core/` with `git-shell`, `git-sh-i18n--envsubst`, the `git-submodule` script, `git-sh-setup`/`git-sh-i18n`, and `git-upload-pack`/`git-receive-pack`/`git-upload-archive`/`git-submodule--helper` symlinks to `git`; and `share/git-core/templates/` with the upstream init templates. Git is built with `RUNTIME_PREFIX`, so the prefix works under any directory name; consumers add `<prefix>/bin` to `PATH`. HTTPS
-remotes must fail naming the missing remote helper. SSH-only transport is a
-product decision: never reintroduce libcurl or a TLS stack to regain HTTPS.
+`Makefile`, `Dockerfile` build arguments, `scripts/*`, and `test/runtime.sh`. Every target ships the same relocatable prefix: `bin/` with `git`, `git-shell`, `scalar`, and `git-receive-pack`/`git-upload-archive`/`git-upload-pack` symlinks to `git`; `libexec/git-core/` with `git-shell`, `git-sh-i18n--envsubst`, `git-remote-http` and its `git-remote-https` symlink, the `git-submodule` script, `git-sh-setup`/`git-sh-i18n`, and `git-upload-pack`/`git-receive-pack`/`git-upload-archive`/`git-submodule--helper` symlinks to `git`; and `share/git-core/templates/` with the upstream init templates. Git is built with `RUNTIME_PREFIX`, so the prefix works under any directory name; consumers add `<prefix>/bin` to `PATH`. Never
+link OpenSSL, LibreSSL, ring, AWS-LC, or a system libcurl, and never compile in
+a CA bundle (STUF-148): `scripts/check-rustls-graph.sh` rejects any Rust crypto
+provider other than the pinned Graviola fork, and `patches/http-native-ca.patch`
+selects the platform verifier when no CA file or directory is configured.
+`tests/https-remote.sh` qualifies the transport offline and against public GitHub.
 
 To upgrade Git, follow C5 in [docs/roadmap.md](docs/roadmap.md). Rebase the
 worktree patch against the new source pin, build and verify all three targets,

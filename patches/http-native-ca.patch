@@ -1,0 +1,22 @@
+diff --git a/http.c b/http.c
+--- a/http.c
++++ b/http.c
+@@ -1214,6 +1214,18 @@
+ 		if (http_proxy_ssl_ca_info)
+ 			curl_easy_setopt(result, CURLOPT_PROXY_CAINFO, http_proxy_ssl_ca_info);
+ 	}
++
++	/*
++	 * This distribution's libcurl has no compiled-in CA bundle or CA
++	 * directory. Without http.sslCAInfo or http.sslCAPath, verify servers
++	 * and HTTPS proxies against the platform trust store.
++	 */
++	if (!ssl_cainfo && !ssl_capath)
++		curl_easy_setopt(result, CURLOPT_SSL_OPTIONS,
++				 (long)CURLSSLOPT_NATIVE_CA);
++	if (!http_proxy_ssl_ca_info)
++		curl_easy_setopt(result, CURLOPT_PROXY_SSL_OPTIONS,
++				 (long)CURLSSLOPT_NATIVE_CA);
+ 
+ 	if (curl_low_speed_limit > 0 && curl_low_speed_time > 0) {
+ 		curl_easy_setopt(result, CURLOPT_LOW_SPEED_LIMIT,
