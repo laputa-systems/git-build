@@ -10,6 +10,17 @@ ARG RUST_TARGET
 ENV RUSTUP_TOOLCHAIN=${RUST_CHANNEL} RUSTUP_AUTO_INSTALL=0
 RUN test -n "$RUST_CHANNEL" && rustup which cargo
 
+# The fleet CPU floor for the build architecture, the one place the Linux build
+# names CPU flags: every C compile below adds CPU_CFLAGS and every Rust compile
+# adds CPU_RUSTFLAGS through /etc/cpu-floor.env.
+RUN case "$(uname -m)" in \
+        x86_64) cflags='-march=x86-64-v3 -madx -maes -mpclmul'; \
+            rustflags='-C target-cpu=x86-64-v3 -C target-feature=+adx,+aes,+pclmulqdq' ;; \
+        aarch64) cflags='-march=armv8-a+crypto'; rustflags='-C target-feature=+aes,+sha2' ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    printf "CPU_CFLAGS='%s'\nCPU_RUSTFLAGS='%s'\n" "$cflags" "$rustflags" > /etc/cpu-floor.env
+
 WORKDIR /src
 
 ARG GIT_VERSION
@@ -40,7 +51,8 @@ ADD --checksum=sha256:${GIT_ARCHIVE_SHA256} \
 # Alpine's libz.a is built by GCC; build zlib with the builder's clang instead.
 WORKDIR /src/zlib-${ZLIB_VERSION}
 RUN set -eux; \
-    CC=clang AR=llvm-ar RANLIB=llvm-ranlib CFLAGS="-O3 -fPIC -DNDEBUG" \
+    . /etc/cpu-floor.env; \
+    CC=clang AR=llvm-ar RANLIB=llvm-ranlib CFLAGS="-O3 -fPIC -DNDEBUG $CPU_CFLAGS" \
         ./configure --static --prefix=/opt/zlib; \
     make -j"$(getconf _NPROCESSORS_ONLN)" install
 
@@ -53,9 +65,12 @@ ADD --checksum=sha256:${CURL_ARCHIVE_SHA256} ${CURL_ARCHIVE_URL} /src/curl.tar.x
 COPY --from=git-patches /rustls-ffi/ /tls/patches/rustls-ffi/
 COPY --from=git-patches /curl/ /tls/patches/curl/
 COPY scripts/build-tls.sh scripts/check-rustls-graph.sh /tls/scripts/
-RUN CC="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind" \
+RUN set -eu; \
+    . /etc/cpu-floor.env; \
+    CC="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind" \
     CPPFLAGS="-I/opt/zlib/include" \
-    CFLAGS="-O2 -pipe -fstack-protector-strong" \
+    CFLAGS="-O2 -pipe -fstack-protector-strong $CPU_CFLAGS" \
+    RUSTFLAGS="$CPU_RUSTFLAGS" \
     LDFLAGS="-L/opt/zlib/lib -L/opt/llvm-musl/lib" \
     sh /tls/scripts/build-tls.sh "$RUST_TARGET" /src/rustls-ffi.crate /src/curl.tar.xz /tmp/tls /opt/tls
 
@@ -73,6 +88,8 @@ RUN git apply /tmp/owned-help.patch /tmp/runtime-prefix-realpath.patch /tmp/work
 # against the image's /usr/lib/libc.a instead and record the linker trace for
 # the release workflow's static check.
 RUN set -eux; \
+    . /etc/cpu-floor.env; \
+    export RUSTFLAGS="$CPU_RUSTFLAGS"; \
     cc="clang --no-default-config -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind"; \
     mkdir /trace; \
     curl_libs="$(sh /opt/tls/bin/curl-config --static-libs)"; \
@@ -82,7 +99,7 @@ RUN set -eux; \
         RANLIB="$RANLIB" \
         STRIP=llvm-strip \
         RUST_TARGETS="$RUST_TARGET" \
-        CFLAGS="-O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong -I/opt/zlib/include" \
+        CFLAGS="-O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong $CPU_CFLAGS -I/opt/zlib/include" \
         LDFLAGS="-static-pie -flto -Wl,--gc-sections -Wl,--trace -L/opt/zlib/lib -L/opt/llvm-musl/lib" \
         CURL_CFLAGS="-I/opt/tls/include" \
         CURL_LDFLAGS="$curl_libs" \
