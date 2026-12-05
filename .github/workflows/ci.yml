@@ -30,6 +30,8 @@ jobs:
         run: |
           sh scripts/install-jaq.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: test
+        run: make test
       - name: fetch and hash-verify the pinned sources
         run: make fetch
 
