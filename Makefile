@@ -37,7 +37,10 @@ RUSTLS_FFI_CRATE ?= src/$(notdir $(RUSTLS_FFI_URL))
 CURL_ARCHIVE ?= src/$(notdir $(CURL_ARCHIVE_URL))
 TLS_DIR ?= dist/tls-$(TARGET)
 
-MACOS_CFLAGS ?= -O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong
+# The fleet CPU floor for macOS arm64; the Linux floor is chosen in the Dockerfile.
+MACOS_CPU_CFLAGS := -mcpu=apple-m1
+MACOS_CPU_RUSTFLAGS := -C target-cpu=apple-m1
+MACOS_CFLAGS ?= -O3 -flto -DNDEBUG -pipe -ffunction-sections -fdata-sections -fstack-protector-strong $(MACOS_CPU_CFLAGS)
 MACOS_LDFLAGS ?= -flto -Wl,-dead_strip
 
 .PHONY: build verify verify-cow test lint clean fetch package compile build-linux build-macos
@@ -175,12 +178,13 @@ build-macos:
 		test -n "$(RUST_CHANNEL)"; \
 		tls_prefix="$$(pwd -P)/$(TLS_DIR)/prefix"; \
 		CC="$$cc" AR="$$ar" RANLIB="$$ranlib" \
-		CPPFLAGS="-isysroot $$sdkroot" CFLAGS="-O2 -pipe -fstack-protector-strong" \
+		CPPFLAGS="-isysroot $$sdkroot" CFLAGS="-O2 -pipe -fstack-protector-strong $(MACOS_CPU_CFLAGS)" \
 		LDFLAGS="-isysroot $$sdkroot" RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" \
+		RUSTFLAGS="$(MACOS_CPU_RUSTFLAGS)" \
 			sh scripts/build-tls.sh $(TARGET) "$(RUSTLS_FFI_CRATE)" "$(CURL_ARCHIVE)" \
 			"$(TLS_DIR)/work" "$$tls_prefix"; \
 		curl_libs="$$(sh "$$tls_prefix/bin/curl-config" --static-libs)"; \
-		RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" $(MAKE) -C "$(GIT_SOURCE_DIR)" -j"$$jobs" \
+		RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" RUSTFLAGS="$(MACOS_CPU_RUSTFLAGS)" $(MAKE) -C "$(GIT_SOURCE_DIR)" -j"$$jobs" \
 			CC="$$cc" \
 			AR="$$ar" \
 			RANLIB="$$ranlib" \
