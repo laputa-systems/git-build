@@ -429,6 +429,25 @@ jobs:
           (cd dist && sha256sum git-*.tar.xz git-*.manifest.json | LC_ALL=C sort -k 2 > SHA256SUMS)
           (cd dist && sha256sum -c SHA256SUMS)
 
+      - name: Checkout the canonical ELF verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: laputa-systems/stuff
+          ref: d0674912e6e79b21de8d6c68c1089d5bbc6e97c3
+          persist-credentials: false
+          path: .work/stuff-static-elf
+          sparse-checkout: docker/musl/verify-static-elf
+          sparse-checkout-cone-mode: false
+
+      - name: Verify packaged Linux executable digests
+        run: |
+          version=$(sh scripts/source-lock.sh git version)
+          verifier=.work/stuff-static-elf/docker/musl/verify-static-elf
+          for target in aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+            sh scripts/verify-packaged-elf.sh "dist/git-$version-$target.tar.xz" \
+              "dist/extracted/$target" "$target" "$verifier"
+          done
+
       - name: Create release tag at triggering SHA
         env:
           GH_TOKEN: ${{ github.token }}

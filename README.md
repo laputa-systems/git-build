@@ -73,6 +73,11 @@ Targets: `aarch64-apple-darwin`, `aarch64-unknown-linux-musl`,
 product, version, target, source revision, `sources.lock.json` digest,
 upstream archive digest, dirty flag, and toolchain.
 
+Before publication, the release job checks the Linux executables in the
+extracted prefixes with Stuff's pinned ELF verifier. Each check uses the
+machine for that release target and the SHA-256 streamed from the same
+member in the release archive. The linker-trace and native runtime
+checks supply separate evidence.
 
 Interactive `git -v` and `git --version` show the maintainer footer.
 Redirected version output and the `git version` command keep Git's
