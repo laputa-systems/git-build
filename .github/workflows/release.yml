@@ -445,7 +445,7 @@ jobs:
           verifier=.work/stuff-static-elf/docker/musl/verify-static-elf
           for target in aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
             sh scripts/verify-packaged-elf.sh "dist/git-$version-$target.tar.xz" \
-              "dist/extracted/$target" "$target" "$verifier"
+              "dist/extracted/$target" "$target" "$verifier" "dist/linker-trace-$target"
           done
 
       - name: Create release tag at triggering SHA
