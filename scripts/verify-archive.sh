@@ -43,7 +43,8 @@ jaq -e \
         and .version == $version
         and .target == $target
         and (.source_revision | test("^[0-9a-f]{40}$"))
-        and .sources_lock_sha256 == $lock' "$manifest" >/dev/null \
+        and .sources_lock_sha256 == $lock
+        and .http_backend == "libexec/git-core/git-http-backend"' "$manifest" >/dev/null \
     || fail "$manifest does not match the build inputs"
 
 members=$(tar -tJf "$archive")
@@ -59,6 +60,7 @@ for required in \
     libexec/git-core/git-upload-pack libexec/git-core/git-receive-pack \
     libexec/git-core/git-upload-archive libexec/git-core/git-submodule--helper \
     libexec/git-core/git-remote-http libexec/git-core/git-remote-https \
+    libexec/git-core/git-http-backend \
     share/git-core/templates/hooks share/git-core/templates/info/exclude \
     share/git-core/templates/description; do
     printf '%s\n' "$members" | grep -Fx -e "$required" -e "$required/" >/dev/null \

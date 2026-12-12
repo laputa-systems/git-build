@@ -50,6 +50,8 @@ test -x "$exec_dir/git-sh-i18n--envsubst" || fail "$exec_dir/git-sh-i18n--envsub
 test ! -L "$exec_dir/git-sh-i18n--envsubst" || fail "git-sh-i18n--envsubst must be a separate executable, not a symlink"
 test -x "$exec_dir/git-remote-http" || fail "$exec_dir/git-remote-http is missing"
 test ! -L "$exec_dir/git-remote-http" || fail "git-remote-http must be a separate executable, not a symlink"
+test -f "$exec_dir/git-http-backend" && test -x "$exec_dir/git-http-backend" \
+    && test ! -L "$exec_dir/git-http-backend" || fail "git-http-backend must be a separate executable"
 test -L "$exec_dir/git-remote-https" || fail "$exec_dir/git-remote-https must be a symlink to git-remote-http"
 target=$(readlink "$exec_dir/git-remote-https")
 test "$target" = git-remote-http || fail "$exec_dir/git-remote-https links to $target, want git-remote-http"
@@ -112,7 +114,7 @@ if [ "$kind" = "elf" ]; then
         x86_64|amd64) host_arch=x86_64 ;;
     esac
 
-    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http"; do
+    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http" "$exec_dir/git-http-backend"; do
         name=$(basename "$bin")
         headers=$(readelf -lW "$bin")
         dynamic=$(readelf -dW "$bin" 2>/dev/null || true)
@@ -164,7 +166,7 @@ else
     command -v otool >/dev/null || fail "otool is required to qualify macOS binaries"
     command -v codesign >/dev/null || fail "codesign is required to qualify macOS binaries"
 
-    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http"; do
+    for bin in "$git" "$shell" "$bin_dir/scalar" "$exec_dir/git-remote-http" "$exec_dir/git-http-backend"; do
         name=$(basename "$bin")
         mh=$(otool -hv "$bin")
         echo "$mh" | grep -q "ARM64" || fail "$bin is not arm64"

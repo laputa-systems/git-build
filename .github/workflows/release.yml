@@ -401,28 +401,7 @@ jobs:
           PY
 
       - name: Inventory release assets
-        run: |
-          version=$(sh scripts/source-lock.sh git version)
-          lock_sha256=$(sha256sum sources.lock.json | cut -d ' ' -f 1)
-          expected=""
-          for target in aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-            expected+="git-$version-$target.manifest.json"$'\n'"git-$version-$target.tar.xz"$'\n'
-            jaq -e \
-              --arg version "$version" \
-              --arg target "$target" \
-              --arg revision "$GITHUB_SHA" \
-              --arg lock "$lock_sha256" \
-              '.schema_version == 1 and .product == "git" and .version == $version
-                and .target == $target and .source_revision == $revision
-                and .sources_lock_sha256 == $lock' \
-              "dist/git-$version-$target.manifest.json" >/dev/null
-          done
-          actual="$(cd dist && ls git-*.tar.xz git-*.manifest.json | LC_ALL=C sort)"$'\n'
-          if [[ "$actual" != "$expected" ]]; then
-            echo "missing, duplicate, or extra release assets:" >&2
-            echo "$actual" >&2
-            exit 1
-          fi
+        run: sh .github/workflows/scripts/inventory-release.sh dist "$GITHUB_SHA"
 
       - name: Consolidate SHA256SUMS
         run: |
