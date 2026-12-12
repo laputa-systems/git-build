@@ -10,6 +10,7 @@ workflow=".github/workflows/release.yml"
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
 file="$repo_root/$workflow"
+inventory="$repo_root/.github/workflows/scripts/inventory-release.sh"
 
 test -f "$file" || { echo "audit: $workflow is missing" >&2; exit 1; }
 
@@ -35,8 +36,7 @@ test "$triples" -eq 3 || { echo "audit 3: want 3 matrix triples, found $triples"
 for triple in aarch64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
     grep -q "$triple" "$file" || { echo "audit 3: triple $triple is missing" >&2; exit 1; }
 done
-grep -q "git-\$version-\$target.tar.xz" "$file" || { echo "audit 3: archive naming is not git-<version>-<target>.tar.xz" >&2; exit 1; }
-grep -q "git-\$version-\$target.manifest.json" "$file" || { echo "audit 3: manifest naming is not git-<version>-<target>.manifest.json" >&2; exit 1; }
+grep -Fq "asset=\"git-\$version-\$target\"" "$inventory" || { echo "audit 3: asset names do not identify the Git version and target" >&2; exit 1; }
 check "3 exactly the three matrix targets"
 
 uses=$(grep -E "uses:[[:space:]]*[^[:space:]]+@" "$file" | sed 's/^ *//')
@@ -66,8 +66,11 @@ grep -q "actions/upload-artifact@" "$file" || { echo "audit 6: no upload-artifac
 grep -q "actions/download-artifact@" "$file" || { echo "audit 6: no download-artifact step" >&2; exit 1; }
 check "6 upload/download between jobs"
 
-grep -q "Inventory release assets" "$file" || { echo "audit 7: no inventory step" >&2; exit 1; }
-grep -q "missing, duplicate, or extra" "$file" || { echo "audit 7: inventory rejects nothing" >&2; exit 1; }
+jaq --from yaml -e '
+    any(.jobs.release.steps[]; .name == "Inventory release assets"
+        and (.run | startswith("sh .github/workflows/scripts/inventory-release.sh ")))
+' "$file" >/dev/null
+grep -Fq "missing, duplicate, or extra" "$inventory" || { echo "audit 7: inventory rejects nothing" >&2; exit 1; }
 check "7 inventory rejects missing/duplicate/extra assets"
 
 grep -q "SHA256SUMS" "$file" || { echo "audit 8: no SHA256SUMS step" >&2; exit 1; }
@@ -109,5 +112,8 @@ jaq --from yaml -e '
         .run == "python3 scripts/verify-cow-on-volume.py --install-xfs"
         and .if == null and .["continue-on-error"] == null)' "$file" >/dev/null
 check "14 each archive passes native CoW parity before upload"
+
+grep -Fq '.http_backend == \"libexec/git-core/git-http-backend\"' "$inventory"
+check "15 release inventory requires the git-http-backend manifest path"
 
 echo "audited $workflow: $pass properties hold"

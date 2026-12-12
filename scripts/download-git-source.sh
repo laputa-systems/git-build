@@ -113,11 +113,8 @@ done
 
 rm -rf "$staged_dir/.depend"
 
-# git-remote-http needs remote-curl.c, http.c, http-walker.c and
-# git-curl-compat.h; the HTTP server, dumb fetch and push programs are omitted.
 rm -f \
     "$staged_dir/daemon.c" \
-    "$staged_dir/http-backend.c" \
     "$staged_dir/http-fetch.c" \
     "$staged_dir/http-push.c" \
     "$staged_dir/imap-send.c"

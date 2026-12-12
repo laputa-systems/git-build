@@ -121,11 +121,12 @@ RUN set -eux; \
         git-sh-i18n \
         git-sh-i18n--envsubst \
         git-remote-http \
+        git-http-backend \
         > /tmp/build.log 2>&1 || { tail -n 100 /tmp/build.log >&2; exit 1; }; \
     grep '^/' /tmp/build.log | LC_ALL=C sort -u > /trace/linker-trace; \
     test -s /trace/linker-trace; \
     ./git --version; \
-    llvm-strip --strip-unneeded git git-shell scalar git-sh-i18n--envsubst git-remote-http; \
+    llvm-strip --strip-unneeded git git-shell scalar git-sh-i18n--envsubst git-remote-http git-http-backend; \
     mkdir -p /out/bin /out/libexec/git-core /out/share/git-core; \
     for program in git git-shell scalar; do \
         test -x "$program"; \
@@ -134,7 +135,7 @@ RUN set -eux; \
     for helper in git-receive-pack git-upload-archive git-upload-pack; do \
         ln -s git "/out/bin/$helper"; \
     done; \
-    for program in git-shell git-sh-i18n--envsubst git-submodule git-remote-http; do \
+    for program in git-shell git-sh-i18n--envsubst git-submodule git-remote-http git-http-backend; do \
         test -x "$program"; \
         install -m 755 "$program" "/out/libexec/git-core/$program"; \
     done; \
@@ -153,7 +154,7 @@ RUN set -eux; \
     mkdir -p /out/share/git-core/templates; \
     (cd templates/blt && tar cf - .) | (cd /out/share/git-core/templates && tar xf -); \
     rm -rf templates/blt templates/boilerplates.made; \
-    for helper in git git-shell scalar git-remote-http; do \
+    for helper in git git-shell scalar git-remote-http git-http-backend; do \
         test -z "$(ldd "$helper" 2>&1 | grep -F '=>' || true)"; \
     done
 

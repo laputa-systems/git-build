@@ -89,7 +89,8 @@ jaq -n \
         sources_lock_sha256: $sources_lock_sha256,
         upstream_sha256: $upstream_sha256,
         build_dirty: $build_dirty,
-        toolchain: $toolchain
+        toolchain: $toolchain,
+        http_backend: "libexec/git-core/git-http-backend"
     }' > "$out_dir/$manifest_name"
 
 (cd "$out_dir" && sha256 git-*.tar.xz git-*.manifest.json | LC_ALL=C sort -k 2 > SHA256SUMS.tmp)

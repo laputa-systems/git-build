@@ -97,11 +97,14 @@ if [ -n "${GIT_QUALIFY_SCRIPT:-}" ]; then
     sh "$GIT_QUALIFY_SCRIPT" "$prefix_dir"
 fi
 
-test_home=$(mktemp -d)
+test_home=$(mktemp -d "${TMPDIR:-/tmp}/git-runtime.XXXXXX")
 trap 'rm -rf "$test_home"' EXIT HUP INT TERM
 export HOME="$test_home"
 export XDG_CONFIG_HOME="$test_home/.config"
 export PATH="$bin_dir:$PATH"
+
+python3 -I "$script_dir/../tests/http-backend.py" "$git" "$test_home/smart-http"
+check_linkage "$exec_dir/git-http-backend"
 
 # Templates ship under share/git-core/templates; a plain `git init` must find
 # them through RUNTIME_PREFIX without --template= and copy the sample hooks.

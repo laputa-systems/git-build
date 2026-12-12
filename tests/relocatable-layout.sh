@@ -72,12 +72,13 @@ check_templates "$work/links/git"
 listing=$("$git" help -a 2>/dev/null || true)
 printf '%s\n' "$listing" | grep -qw "submodule" \
     || fail "git help -a does not list the exec-path git-submodule helper"
-for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst git-remote-http git-remote-https; do
+for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst git-remote-http git-remote-https git-http-backend; do
     test -e "$exec_dir/$helper" || fail "exec-path listing lacks $helper"
 done
 if [ -e "$bin_dir/git-remote-https" ] || [ -e "$bin_dir/git-remote-http" ]; then
     fail "remote helpers belong in the exec path, not bin/"
 fi
+test ! -e "$bin_dir/git-http-backend" || fail "git-http-backend belongs in the exec path"
 # A relocated or symlinked git must still find its HTTPS helper. Nothing
 # listens on the loopback discard port, so the helper fails to connect.
 if GIT_TERMINAL_PROMPT=0 "$work/links/git" ls-remote https://127.0.0.1:9/fixture.git \
