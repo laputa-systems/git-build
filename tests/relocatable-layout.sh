@@ -72,7 +72,7 @@ check_templates "$work/links/git"
 listing=$("$git" help -a 2>/dev/null || true)
 printf '%s\n' "$listing" | grep -qw "submodule" \
     || fail "git help -a does not list the exec-path git-submodule helper"
-for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst git-remote-http git-remote-https git-http-backend; do
+for helper in git-upload-pack git-receive-pack git-upload-archive git-submodule--helper git-sh-i18n--envsubst git-remote-http git-remote-https git-http-backend git-merge-octopus git-merge-resolve git-merge-one-file; do
     test -e "$exec_dir/$helper" || fail "exec-path listing lacks $helper"
 done
 if [ -e "$bin_dir/git-remote-https" ] || [ -e "$bin_dir/git-remote-http" ]; then

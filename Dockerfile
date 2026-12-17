@@ -122,6 +122,9 @@ RUN set -eux; \
         git-sh-i18n--envsubst \
         git-remote-http \
         git-http-backend \
+        git-merge-octopus \
+        git-merge-resolve \
+        git-merge-one-file \
         > /tmp/build.log 2>&1 || { tail -n 100 /tmp/build.log >&2; exit 1; }; \
     grep '^/' /tmp/build.log | LC_ALL=C sort -u > /trace/linker-trace; \
     test -s /trace/linker-trace; \
@@ -135,7 +138,7 @@ RUN set -eux; \
     for helper in git-receive-pack git-upload-archive git-upload-pack; do \
         ln -s git "/out/bin/$helper"; \
     done; \
-    for program in git-shell git-sh-i18n--envsubst git-submodule git-remote-http git-http-backend; do \
+    for program in git-shell git-sh-i18n--envsubst git-submodule git-remote-http git-http-backend git-merge-octopus git-merge-resolve git-merge-one-file; do \
         test -x "$program"; \
         install -m 755 "$program" "/out/libexec/git-core/$program"; \
     done; \

@@ -264,6 +264,40 @@ test "$(cat side.txt)" = "$(printf 'three\nfive')"
 git push -q origin work
 test -z "$(git status --short)"
 
+git merge-octopus -h > "$test_home/merge-octopus-help" 2>&1
+grep -q '^usage: git merge-octopus' "$test_home/merge-octopus-help"
+
+octopus="$test_home/octopus"
+git init -q --template= "$octopus"
+cd "$octopus"
+printf 'base\n' > base.txt
+git add base.txt
+git commit -qm base
+octopus_base_branch=$(git branch --show-current)
+octopus_base=$(git rev-parse HEAD)
+for name in one two three; do
+    git checkout -q -b "$name" "$octopus_base"
+    printf '%s\n' "$name" > "$name.txt"
+    git add "$name.txt"
+    git commit -qm "$name"
+done
+git checkout -q -b topic "$octopus_base"
+git merge -q --no-edit one two three
+printf 'after\n' > after.txt
+git add after.txt
+git commit -qm after
+git checkout -q "$octopus_base_branch"
+printf 'upstream\n' > upstream.txt
+git add upstream.txt
+git commit -qm upstream
+git checkout -q topic
+git rebase -q --rebase-merges "$octopus_base_branch"
+test "$(git rev-list --parents -n 1 HEAD^ | awk '{ print NF - 1 }')" = 3
+for file in one.txt two.txt three.txt after.txt upstream.txt; do
+    test -f "$file"
+done
+test -z "$(git status --short)"
+
 # Submodules require the git-submodule script, its sh-setup/sh-i18n libs,
 # and the submodule--helper builtin. Exercise the exact failure seen from
 # npm (submodule update --init) end to end.

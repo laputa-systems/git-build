@@ -126,6 +126,9 @@ for file in \
     test -e "$file" || continue
     case "$file" in
     "$staged_dir"/git-submodule.sh|\
+    "$staged_dir"/git-merge-octopus.sh|\
+    "$staged_dir"/git-merge-resolve.sh|\
+    "$staged_dir"/git-merge-one-file.sh|\
     "$staged_dir"/git-sh-setup.sh|\
     "$staged_dir"/git-sh-i18n.sh)
         ;;

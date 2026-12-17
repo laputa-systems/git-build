@@ -28,7 +28,7 @@ sh test/runtime.sh                # needs Python 3 and GIT_BIN_DIR=<prefix>/bin
 
 Invariants: `sources.lock.json` is the only place the Git and zlib versions,
 URLs, and digests are written; `scripts/source-lock.sh` reads it with `jaq` for
-`Makefile`, `Dockerfile` build arguments, `scripts/*`, and `test/runtime.sh`. Every target ships the same relocatable prefix: `bin/` with `git`, `git-shell`, `scalar`, and `git-receive-pack`/`git-upload-archive`/`git-upload-pack` symlinks to `git`; `libexec/git-core/` with `git-shell`, `git-sh-i18n--envsubst`, the `git-http-backend` CGI executable, `git-remote-http` and its `git-remote-https` symlink, the `git-submodule` script, `git-sh-setup`/`git-sh-i18n`, and `git-upload-pack`/`git-receive-pack`/`git-upload-archive`/`git-submodule--helper` symlinks to `git`; and `share/git-core/templates/` with the upstream init templates. Git is built with `RUNTIME_PREFIX`, so the prefix works under any directory name; consumers add `<prefix>/bin` to `PATH`. Never
+`Makefile`, `Dockerfile` build arguments, `scripts/*`, and `test/runtime.sh`. Every target ships the same relocatable prefix: `bin/` with `git`, `git-shell`, `scalar`, and `git-receive-pack`/`git-upload-archive`/`git-upload-pack` symlinks to `git`; `libexec/git-core/` with `git-shell`, `git-sh-i18n--envsubst`, the `git-http-backend` CGI executable, `git-remote-http` and its `git-remote-https` symlink, the `git-submodule` script, the `git-merge-octopus`/`git-merge-resolve`/`git-merge-one-file` merge strategy scripts, `git-sh-setup`/`git-sh-i18n`, and `git-upload-pack`/`git-receive-pack`/`git-upload-archive`/`git-submodule--helper` symlinks to `git`; and `share/git-core/templates/` with the upstream init templates. Git is built with `RUNTIME_PREFIX`, so the prefix works under any directory name; consumers add `<prefix>/bin` to `PATH`. Never
 link OpenSSL, LibreSSL, ring, AWS-LC, or a system libcurl, and never compile in
 a CA bundle (STUF-148): `scripts/check-rustls-graph.sh` rejects any Rust crypto
 provider other than the pinned Graviola fork, and `patches/http-native-ca.patch`
@@ -40,7 +40,8 @@ worktree patch against the new source pin, build and verify all three targets,
 and run native CoW parity on APFS and reflink-enabled XFS using the extracted archives.
 
 `test/runtime.sh` also exercises bare-remote clone/push/fetch/merge/rebase,
-submodule add/update/status, and smart HTTP discovery and upload-pack through CGI.
+octopus rebase replay, submodule add/update/status, and smart HTTP discovery
+and upload-pack through CGI.
 `make verify` reruns it against each extracted archive.
 
 Releases come from `.github/workflows/release.yml` (manual dispatch, three

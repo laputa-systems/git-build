@@ -61,6 +61,8 @@ for required in \
     libexec/git-core/git-upload-archive libexec/git-core/git-submodule--helper \
     libexec/git-core/git-remote-http libexec/git-core/git-remote-https \
     libexec/git-core/git-http-backend \
+    libexec/git-core/git-merge-octopus libexec/git-core/git-merge-resolve \
+    libexec/git-core/git-merge-one-file \
     share/git-core/templates/hooks share/git-core/templates/info/exclude \
     share/git-core/templates/description; do
     printf '%s\n' "$members" | grep -Fx -e "$required" -e "$required/" >/dev/null \

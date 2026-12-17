@@ -63,6 +63,10 @@ grep -a -q '/git/checkouts/graviola-' "$exec_dir/git-remote-http" \
     || fail "git-remote-http does not embed Graviola from the git fork checkout"
 test -x "$exec_dir/git-submodule" || fail "$exec_dir/git-submodule is missing"
 test ! -L "$exec_dir/git-submodule" || fail "git-submodule must be a file, not a symlink"
+for helper in git-merge-octopus git-merge-resolve git-merge-one-file; do
+    test -x "$exec_dir/$helper" || fail "$exec_dir/$helper is missing"
+    test ! -L "$exec_dir/$helper" || fail "$helper must be a file, not a symlink"
+done
 for lib in git-sh-setup git-sh-i18n; do
     test -s "$exec_dir/$lib" || fail "$exec_dir/$lib is missing"
     test ! -L "$exec_dir/$lib" || fail "$lib must be a file, not a symlink"

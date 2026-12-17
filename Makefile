@@ -133,7 +133,7 @@ build-linux:
 			test -L "$(BIN_DIR)/bin/$$helper"; \
 			test "$$(readlink "$(BIN_DIR)/bin/$$helper")" = git; \
 		done; \
-		for program in git-shell git-sh-i18n--envsubst git-remote-http git-http-backend; do \
+		for program in git-shell git-sh-i18n--envsubst git-remote-http git-http-backend git-merge-octopus git-merge-resolve git-merge-one-file; do \
 			test -x "$(BIN_DIR)/libexec/git-core/$$program"; \
 		done; \
 		test "$$(readlink "$(BIN_DIR)/libexec/git-core/git-remote-https")" = git-remote-http; \
@@ -215,7 +215,10 @@ build-macos:
 			git-sh-i18n \
 			git-sh-i18n--envsubst \
 			git-remote-http \
-			git-http-backend; \
+			git-http-backend \
+			git-merge-octopus \
+			git-merge-resolve \
+			git-merge-one-file; \
 		"$$cc" --version | sed -n '1p'; \
 		"$(GIT_SOURCE_DIR)/git" --version; \
 		"$$strip" -S -x "$(GIT_SOURCE_DIR)/git" "$(GIT_SOURCE_DIR)/git-shell" "$(GIT_SOURCE_DIR)/scalar" "$(GIT_SOURCE_DIR)/git-sh-i18n--envsubst" "$(GIT_SOURCE_DIR)/git-remote-http" "$(GIT_SOURCE_DIR)/git-http-backend"; \
@@ -229,7 +232,7 @@ build-macos:
 		for helper in git-receive-pack git-upload-archive git-upload-pack; do \
 			ln -s git "$(BIN_DIR)/bin/$$helper"; \
 		done; \
-		for program in git-shell git-sh-i18n--envsubst git-remote-http git-http-backend; do \
+		for program in git-shell git-sh-i18n--envsubst git-remote-http git-http-backend git-merge-octopus git-merge-resolve git-merge-one-file; do \
 			test -x "$$src/$$program"; \
 			cp -p "$$src/$$program" "$(BIN_DIR)/libexec/git-core/$$program"; \
 		done; \

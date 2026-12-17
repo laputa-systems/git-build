@@ -3,7 +3,8 @@
 Minimal Git for macOS arm64 and static Linux musl (arm64, amd64), shipped as
 a relocatable prefix: `bin/` holds `git`, `git-shell`, `scalar`, and the
 `git-receive-pack`/`git-upload-archive`/`git-upload-pack` symlinks to `git`;
-`libexec/git-core/` holds the runtime helpers (`git-submodule` plus the
+`libexec/git-core/` holds the runtime helpers (`git-submodule`,
+`git-merge-octopus`, `git-merge-resolve`, and `git-merge-one-file` plus the
 `git-sh-setup`/`git-sh-i18n` shell libs, `git-sh-i18n--envsubst`, `git-shell`,
 `git-http-backend`, and the dashed helper symlinks); `share/git-core/templates/` holds the
 upstream templates `git init` copies. Git is built with `RUNTIME_PREFIX`, so
@@ -21,6 +22,10 @@ are unavailable. Perl, Python, gettext, Expat, and Gitweb are omitted.
 `libexec/git-core/git-http-backend` serves repositories over smart HTTP
 through CGI. Invoke it as `git http-backend`. It uses Git's upload-pack
 and receive-pack commands without linking libcurl.
+
+`libexec/git-core/git-merge-octopus` and `git-merge-resolve` are Git's merge
+strategy shell helpers, with `git-merge-one-file` for resolve's fallback, so
+octopus merges and `git rebase --rebase-merges` replay with the packaged Git.
 
 ### CA certificates
 
