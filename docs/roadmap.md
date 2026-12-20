@@ -148,7 +148,9 @@ The release workflow runs `scripts/verify-cow-on-volume.py` for every
 matrix target before uploading assets for publication. To reproduce
 on a native host, set `TARGET` and `OUT_DIR` and run the script. It creates
 a disposable APFS image on macOS or loop-mounts a disposable XFS image
-with `reflink=1` on Linux. Linux requires `xfsprogs` and mount privileges.
+with `reflink=1` on Linux. Linux requires `xfsprogs`, mount privileges and a
+virtual machine that `systemd-detect-virt --vm` recognizes: the script refuses
+a physical host, because XFS on a loop device exhausted a shared host's PIDs.
 
 ### Verify publication and consumer rollout
 
