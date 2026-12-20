@@ -18,6 +18,13 @@ def verify() -> None:
     system = platform.system()
     if system not in ("Darwin", "Linux"):
         raise ValueError("CoW qualification requires macOS or Linux")
+    # XFS on a loop device left 31,046 kworkers on a shared Linux 7.3.9 host and exhausted its PIDs.
+    if system == "Linux" and (
+        not shutil.which("systemd-detect-virt")
+        or subprocess.run(["systemd-detect-virt", "--vm", "--quiet"]).returncode != 0
+    ):
+        raise ValueError("refusing to mount XFS on a loop device outside a virtual machine: "
+                         "it can exhaust the host's PIDs; run this in a disposable systemd VM")
     if system == "Linux" and sys.argv[1:] == ["--install-xfs"] and not shutil.which("mkfs.xfs"):
         run("sudo", "apt-get", "update")
         run("sudo", "apt-get", "install", "-y", "xfsprogs")
