@@ -37,6 +37,7 @@ test -f "$crate" || fail "$crate is missing"
 test -f "$curl_archive" || fail "$curl_archive is missing"
 command -v cargo >/dev/null || fail "cargo is required"
 command -v patch >/dev/null || fail "patch is required"
+command -v xsh >/dev/null || fail "xsh is required"
 
 rm -rf "$work_dir" "$prefix"
 mkdir -p "$work_dir/rustls-ffi" "$work_dir/curl" "$prefix/lib" "$prefix/include"
@@ -98,12 +99,11 @@ if ! (
     tail -n 100 "$curl_source/config.log" >&2
     fail "curl configure failed"
 fi
+# configure writes lib/curl_config.h, curl-config and the compiler flags; the
+# typed C build module compiles and installs the static archive.
 if ! (
     cd "$curl_source"
-    make -C lib -j"$jobs"
-    make -C lib install
-    make -C include install
-    make install-binSCRIPTS
+    xsh "$script_dir/build-c-libs.xsh" curl "$target" "$curl_source" "$prefix"
 ) > "$work_dir/curl-build.log" 2>&1; then
     tail -n 100 "$work_dir/curl-build.log" >&2
     fail "curl build failed"

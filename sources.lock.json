@@ -41,6 +41,37 @@
       "target": "linux-musl",
       "license": "Zlib",
       "purpose": "Statically linked compression library built with the musl toolchain"
+    },
+    {
+      "name": "xsh-x86_64-unknown-linux-musl",
+      "version": "a9d760b921cece5345e8e2712a53db68b1942f5f",
+      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9d760b921cece5345e8e2712a53db68b1942f5f/xsh-release-a9d760b921cece5345e8e2712a53db68b1942f5f-x86_64-linux-musl",
+      "sha256": "a4e65e170d4144d0b811db93de32e0640d46562e4268758a44078416871cdbe3",
+      "size": 32383872,
+      "role": "tool",
+      "license": "MIT",
+      "purpose": "Pinned XSH runtime for the Linux x86_64 build"
+    },
+    {
+      "name": "xsh-aarch64-unknown-linux-musl",
+      "version": "a9d760b921cece5345e8e2712a53db68b1942f5f",
+      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9d760b921cece5345e8e2712a53db68b1942f5f/xsh-release-a9d760b921cece5345e8e2712a53db68b1942f5f-aarch64-linux-musl",
+      "sha256": "6fca9f43922ca1ed2102c63f4b95fa8244be9519c580ba2063920d6b7288165b",
+      "size": 27040736,
+      "role": "tool",
+      "license": "MIT",
+      "purpose": "Pinned XSH runtime for the Linux aarch64 build"
+    },
+    {
+      "name": "buildlib-xsh",
+      "version": "d144c814190ae21bed6c5e24176218b451284cbd",
+      "url": "https://github.com/laputa-systems/buildlib/releases/download/release-d144c814190ae21bed6c5e24176218b451284cbd/buildlib-xsh.zip",
+      "sha256": "f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1",
+      "module_sha256": "67b879c3d48f7f5b87477eb7912cd1381b503f731a397a1568109b1a1f5023b7",
+      "size": 314703,
+      "role": "library",
+      "license": "Apache-2.0",
+      "purpose": "Buildlib's typed C build module (c_build.xsh) for static zlib and libcurl builds"
     }
   ]
 }

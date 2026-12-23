@@ -33,10 +33,31 @@ ARG RUSTLS_FFI_URL
 ARG RUSTLS_FFI_SHA256
 ARG CURL_ARCHIVE_URL
 ARG CURL_ARCHIVE_SHA256
+ARG XSH_URL
+ARG XSH_SHA256
+ARG BUILDLIB_XSH_URL
+ARG BUILDLIB_XSH_SHA256
+ARG BUILDLIB_C_BUILD_SHA256
 RUN test -n "$GIT_VERSION" && test -n "$GIT_ARCHIVE_URL" && test -n "$GIT_ARCHIVE_SHA256" \
     && test -n "$ZLIB_VERSION" && test -n "$ZLIB_ARCHIVE_URL" && test -n "$ZLIB_ARCHIVE_SHA256" \
     && test -n "$RUSTLS_FFI_URL" && test -n "$RUSTLS_FFI_SHA256" \
-    && test -n "$CURL_ARCHIVE_URL" && test -n "$CURL_ARCHIVE_SHA256"
+    && test -n "$CURL_ARCHIVE_URL" && test -n "$CURL_ARCHIVE_SHA256" \
+    && test -n "$XSH_URL" && test -n "$XSH_SHA256" \
+    && test -n "$BUILDLIB_XSH_URL" && test -n "$BUILDLIB_XSH_SHA256" \
+    && test -n "$BUILDLIB_C_BUILD_SHA256"
+
+# The static zlib and libcurl archives are built by Buildlib's typed C build
+# module under the pinned XSH runtime.
+ADD --checksum=sha256:${XSH_SHA256} ${XSH_URL} /opt/xsh/xsh
+ADD --checksum=sha256:${BUILDLIB_XSH_SHA256} ${BUILDLIB_XSH_URL} /opt/vmlib/buildlib-xsh.zip
+RUN set -eux; \
+    chmod 0755 /opt/xsh/xsh; \
+    mkdir -p /opt/vmlib; \
+    unzip -p /opt/vmlib/buildlib-xsh.zip c_build.xsh > /opt/vmlib/c_build.xsh; \
+    printf '%s  %s\n' "$BUILDLIB_C_BUILD_SHA256" /opt/vmlib/c_build.xsh | busybox sha256sum -c -; \
+    rm /opt/vmlib/buildlib-xsh.zip; \
+    /opt/xsh/xsh --version
+ENV PATH=/opt/xsh:$PATH XSH_MODULE_PATH=/opt/vmlib
 
 # BuildKit fetches and unpacks the pinned release archives from sources.lock.json.
 # Their SHA-256 keeps the sources immutable without putting a downloader or CA
@@ -48,13 +69,15 @@ ADD --checksum=sha256:${GIT_ARCHIVE_SHA256} \
     --unpack=true \
     ${GIT_ARCHIVE_URL} /src/
 
-# Alpine's libz.a is built by GCC; build zlib with the builder's clang instead.
+COPY scripts/build-c-libs.xsh /tls/scripts/
+
+# Alpine's libz.a is built by GCC; build zlib with the builder's clang and the
+# typed C build module instead.
 WORKDIR /src/zlib-${ZLIB_VERSION}
 RUN set -eux; \
     . /etc/cpu-floor.env; \
-    CC=clang AR=llvm-ar RANLIB=llvm-ranlib CFLAGS="-O3 -fPIC -DNDEBUG $CPU_CFLAGS" \
-        ./configure --static --prefix=/opt/zlib; \
-    make -j"$(getconf _NPROCESSORS_ONLN)" install
+    CC=clang CFLAGS="-O3 -fPIC -DNDEBUG $CPU_CFLAGS" \
+        xsh /tls/scripts/build-c-libs.xsh zlib "$RUST_TARGET" /src/zlib-${ZLIB_VERSION} /opt/zlib
 
 # git-remote-http links a static libcurl whose TLS backend is rustls-ffi with
 # the laputa-systems/graviola provider. Cargo fetches the locked crates and

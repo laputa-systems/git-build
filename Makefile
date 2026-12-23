@@ -33,6 +33,11 @@ RUSTLS_FFI_URL ?= $(shell sh scripts/source-lock.sh rustls-ffi url)
 RUSTLS_FFI_SHA256 ?= $(shell sh scripts/source-lock.sh rustls-ffi sha256)
 CURL_ARCHIVE_URL ?= $(shell sh scripts/source-lock.sh curl url)
 CURL_ARCHIVE_SHA256 ?= $(shell sh scripts/source-lock.sh curl sha256)
+XSH_URL ?= $(shell sh scripts/source-lock.sh xsh-$(TARGET) url)
+XSH_SHA256 ?= $(shell sh scripts/source-lock.sh xsh-$(TARGET) sha256)
+BUILDLIB_XSH_URL ?= $(shell sh scripts/source-lock.sh buildlib-xsh url)
+BUILDLIB_XSH_SHA256 ?= $(shell sh scripts/source-lock.sh buildlib-xsh sha256)
+BUILDLIB_C_BUILD_SHA256 ?= $(shell sh scripts/source-lock.sh buildlib-xsh module_sha256)
 RUSTLS_FFI_CRATE ?= src/$(notdir $(RUSTLS_FFI_URL))
 CURL_ARCHIVE ?= src/$(notdir $(CURL_ARCHIVE_URL))
 TLS_DIR ?= dist/tls-$(TARGET)
@@ -123,6 +128,11 @@ build-linux:
 			--build-arg=RUSTLS_FFI_SHA256=$(RUSTLS_FFI_SHA256) \
 			--build-arg=CURL_ARCHIVE_URL=$(CURL_ARCHIVE_URL) \
 			--build-arg=CURL_ARCHIVE_SHA256=$(CURL_ARCHIVE_SHA256) \
+			--build-arg=XSH_URL=$(XSH_URL) \
+			--build-arg=XSH_SHA256=$(XSH_SHA256) \
+			--build-arg=BUILDLIB_XSH_URL=$(BUILDLIB_XSH_URL) \
+			--build-arg=BUILDLIB_XSH_SHA256=$(BUILDLIB_XSH_SHA256) \
+			--build-arg=BUILDLIB_C_BUILD_SHA256=$(BUILDLIB_C_BUILD_SHA256) \
 			--target=artifacts \
 			--output=type=local,dest=$(BIN_DIR) \
 			.; \
@@ -177,7 +187,12 @@ build-macos:
 		strip="$$(xcrun --sdk macosx --find strip)"; \
 		jobs="$$(sysctl -n hw.ncpu)"; \
 		test -n "$(RUST_CHANNEL)"; \
+		mkdir -p "$(TLS_DIR)"; \
+		buildlib_zip="$$(sh scripts/fetch-input.sh buildlib-xsh "$(TLS_DIR)")"; \
+		unzip -p "$$buildlib_zip" c_build.xsh > "$(TLS_DIR)/c_build.xsh"; \
+		printf '%s  %s\n' "$(BUILDLIB_C_BUILD_SHA256)" "$(TLS_DIR)/c_build.xsh" | shasum -a 256 -c - >/dev/null; \
 		tls_prefix="$$(pwd -P)/$(TLS_DIR)/prefix"; \
+		XSH_MODULE_PATH="$$(pwd -P)/$(TLS_DIR)" \
 		CC="$$cc" AR="$$ar" RANLIB="$$ranlib" \
 		CPPFLAGS="-isysroot $$sdkroot" CFLAGS="-O2 -pipe -fstack-protector-strong $(MACOS_CPU_CFLAGS)" \
 		LDFLAGS="-isysroot $$sdkroot" RUSTUP_TOOLCHAIN="$(RUST_CHANNEL)" \
