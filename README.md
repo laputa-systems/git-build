@@ -69,10 +69,10 @@ Get `git-<version>-<target>.tar.xz` and `SHA256SUMS` from the
 check just your asset and install the prefix anywhere:
 
 ```sh
-awk '$2 == "git-2.56.0-aarch64-apple-darwin.tar.xz"' SHA256SUMS > CHECKSUM
+awk '$2 == "git-2.98.0-aarch64-apple-darwin.tar.xz"' SHA256SUMS > CHECKSUM
 shasum -a 256 -c CHECKSUM
 mkdir -p ~/.local/lib/git
-tar -xJf git-2.56.0-aarch64-apple-darwin.tar.xz -C ~/.local/lib/git
+tar -xJf git-2.98.0-aarch64-apple-darwin.tar.xz -C ~/.local/lib/git
 export PATH="$HOME/.local/lib/git/bin:$PATH"
 ```
 

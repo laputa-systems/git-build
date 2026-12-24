@@ -11,7 +11,7 @@ index 0930183..d1d3bba 100644
  	If no branch is specified and neither `-b` nor `-B` nor
  	`--detach` is used, then `git worktree add` defaults to
 diff --git a/Documentation/git-worktree.adoc b/Documentation/git-worktree.adoc
-index 32787ea..a81c8a9 100644
+index eee645d..22219fe 100644
 --- a/Documentation/git-worktree.adoc
 +++ b/Documentation/git-worktree.adoc
 @@ -9,7 +9,7 @@ git-worktree - Manage multiple working trees
@@ -38,10 +38,10 @@ index 32787ea..a81c8a9 100644
  `--no-checkout`::
  	By default, `add` checks out _<commit-ish>_, however, `--no-checkout` can
 diff --git a/Makefile b/Makefile
-index c649c93..6ca3931 100644
+index 13dd4f4..0c03733 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -1374,6 +1374,7 @@ LIB_OBJS += versioncmp.o
+@@ -1359,6 +1359,7 @@ LIB_OBJS += versioncmp.o
  LIB_OBJS += walker.o
  LIB_OBJS += wildmatch.o
  LIB_OBJS += worktree.o
@@ -49,7 +49,7 @@ index c649c93..6ca3931 100644
  LIB_OBJS += wrapper.o
  LIB_OBJS += write-or-die.o
  LIB_OBJS += ws.o
-@@ -1576,6 +1577,7 @@ RUST_SOURCES += src/hash.rs
+@@ -1580,6 +1581,7 @@ RUST_SOURCES += src/hash.rs
  RUST_SOURCES += src/lib.rs
  RUST_SOURCES += src/loose.rs
  RUST_SOURCES += src/varint.rs
@@ -111,7 +111,7 @@ index 78e69bd..e6a996b 100644
  				die(_("Could not reset index file to revision '%s'."), rev);
  			free(ref);
 diff --git a/builtin/worktree.c b/builtin/worktree.c
-index 77ecd0f..96dba2e 100644
+index 203456b..b5e3657 100644
 --- a/builtin/worktree.c
 +++ b/builtin/worktree.c
 @@ -24,12 +24,13 @@
@@ -182,7 +182,7 @@ index 77ecd0f..96dba2e 100644
  	strbuf_addf(&sb_git, "%s/.git", path);
  	if (safe_create_leading_directories_const(the_repository, sb_git.buf))
  		die_errno(_("could not create leading directories of '%s'"),
-@@ -843,6 +862,7 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -844,6 +863,7 @@ static int add(int ac, const char **av, const char *prefix,
  		OPT_BOOL(0, "orphan", &opts.orphan, N_("create unborn branch")),
  		OPT_BOOL('d', "detach", &opts.detach, N_("detach HEAD at named commit")),
  		OPT_BOOL(0, "checkout", &opts.checkout, N_("populate the new working tree")),
@@ -190,7 +190,7 @@ index 77ecd0f..96dba2e 100644
  		OPT_BOOL(0, "lock", &keep_locked, N_("keep the new working tree locked")),
  		OPT_STRING(0, "reason", &lock_reason, N_("string"),
  			   N_("reason for locking")),
-@@ -860,6 +880,7 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -861,6 +881,7 @@ static int add(int ac, const char **av, const char *prefix,
  
  	memset(&opts, 0, sizeof(opts));
  	opts.checkout = 1;
@@ -198,7 +198,7 @@ index 77ecd0f..96dba2e 100644
  	opts.relative_paths = use_relative_paths;
  	ac = parse_options(ac, av, prefix, options, git_worktree_add_usage, 0);
  	if (!!opts.detach + !!new_branch + !!new_branch_force > 1)
-@@ -887,6 +908,17 @@ static int add(int ac, const char **av, const char *prefix,
+@@ -888,6 +909,17 @@ static int add(int ac, const char **av, const char *prefix,
  		usage_with_options(git_worktree_add_usage, options);
  
  	path = prefix_filename(prefix, av[0]);
@@ -570,10 +570,10 @@ index 0000000..921291a
 +    }
 +}
 diff --git a/unpack-trees.c b/unpack-trees.c
-index 1802809..1a3b907 100644
+index 689b517..3693134 100644
 --- a/unpack-trees.c
 +++ b/unpack-trees.c
-@@ -31,6 +31,7 @@
+@@ -30,6 +30,7 @@
  #include "entry.h"
  #include "parallel-checkout.h"
  #include "setup.h"
@@ -581,9 +581,9 @@ index 1802809..1a3b907 100644
  
  /*
   * Error messages expected by scripts out of plumbing commands such as
-@@ -425,7 +426,8 @@ static int must_checkout(const struct cache_entry *ce,
+@@ -474,7 +475,8 @@ static int must_checkout(const struct cache_entry *ce,
  static int check_updates(struct unpack_trees_options *o,
- 			 struct index_state *index)
+ 			 struct index_state *istate)
  {
 -	unsigned cnt = 0;
 +	unsigned cnt = 0, cow_results[COW_RESULT_COUNT] = { 0 };
@@ -591,17 +591,17 @@ index 1802809..1a3b907 100644
  	int errs = 0;
  	struct progress *progress;
  	struct checkout state = CHECKOUT_INIT;
-@@ -473,6 +475,9 @@ static int check_updates(struct unpack_trees_options *o,
+@@ -523,6 +525,9 @@ static int check_updates(struct unpack_trees_options *o,
  	if (should_update_submodules())
- 		load_gitmodules_file(index, &state);
+ 		load_gitmodules_file(istate, &state);
  
 +	if (o->worktree_cow_commit)
-+		clones = worktree_cow_prepare(index, o->worktree_cow_commit);
++		clones = worktree_cow_prepare(istate, o->worktree_cow_commit);
 +
- 	if (repo_has_promisor_remote(the_repository))
+ 	if (repo_has_promisor_remote(repo))
  		/*
  		 * Prefetch the objects that are to be checked out in the loop
-@@ -490,17 +495,38 @@ static int check_updates(struct unpack_trees_options *o,
+@@ -540,17 +545,38 @@ static int check_updates(struct unpack_trees_options *o,
  
  		if (must_checkout(ce, NULL)) {
  			size_t last_pc_queue_size = pc_queue_size();
@@ -624,17 +624,17 @@ index 1802809..1a3b907 100644
  		}
  	}
 +	if (clones) {
-+		if (cow_results[COW_VERIFIED] && !index->version &&
-+		    index->repo->settings.index_version < 0 &&
++		if (cow_results[COW_VERIFIED] && !istate->version &&
++		    repo->settings.index_version < 0 &&
 +		    !getenv("GIT_INDEX_VERSION"))
-+			index->version = 4;
-+		trace2_data_intmax("worktree-cow", index->repo, "verified",
++			istate->version = 4;
++		trace2_data_intmax("worktree-cow", repo, "verified",
 +				   cow_results[COW_VERIFIED]);
-+		trace2_data_intmax("worktree-cow", index->repo, "clone_rejected",
++		trace2_data_intmax("worktree-cow", repo, "clone_rejected",
 +				   cow_results[COW_CLONE_REJECTED]);
-+		trace2_data_intmax("worktree-cow", index->repo, "verification_rejected",
++		trace2_data_intmax("worktree-cow", repo, "verification_rejected",
 +				   cow_results[COW_VERIFICATION_REJECTED]);
-+		trace2_data_intmax("worktree-cow", index->repo, "filter_fallback",
++		trace2_data_intmax("worktree-cow", repo, "filter_fallback",
 +				   cow_results[COW_FILTER_FALLBACK]);
 +		worktree_cow_release(clones);
 +	}
@@ -642,7 +642,7 @@ index 1802809..1a3b907 100644
  		errs |= run_parallel_checkout(&state, pc_workers, pc_threshold,
  					      progress, &cnt);
 diff --git a/unpack-trees.h b/unpack-trees.h
-index 5867e26..5e2a90d 100644
+index 638a6b0..c8b4957 100644
 --- a/unpack-trees.h
 +++ b/unpack-trees.h
 @@ -55,6 +55,7 @@ enum unpack_trees_reset_type {
