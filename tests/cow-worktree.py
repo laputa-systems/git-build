@@ -73,9 +73,14 @@ def index_version(worktree: Path) -> int:
     return int.from_bytes(header[4:], "big")
 
 
-def check_parity(object_format: str) -> None:
-    base = root / object_format
-    base.mkdir()
+def init(repo: Path, ref_format: str, object_format: str) -> None:
+    run(git, "init", f"--ref-storage-format={ref_format}", f"--object-format={object_format}", repo)
+    assert (repo / ".git/reftable").is_dir() == (ref_format == "reftable"), ref_format
+
+
+def check_parity(ref_format: str, object_format: str) -> None:
+    base = root / ref_format / object_format
+    base.mkdir(parents=True)
     src = base / "source"
     stock = base / "stock"
     cow = base / "cow"
@@ -86,7 +91,7 @@ def check_parity(object_format: str) -> None:
     ) -> bytes:
         return run(git, "-C", src, *args, ok=ok, extra_env=extra_env)
 
-    run(git, "init", f"--object-format={object_format}", src)
+    init(src, ref_format, object_format)
     source("config", "user.email", "cow@example.test")
     source("config", "user.name", "CoW Test")
     source("config", "core.autocrlf", "false")
@@ -346,14 +351,14 @@ def check_parity(object_format: str) -> None:
     assert trace_counts(trace, "worktree-cow").get("verified", 0) >= 3
 
 
-def check_hardening(object_format: str, case: str) -> None:
-    base = root / object_format / case
+def check_hardening(ref_format: str, object_format: str, case: str) -> None:
+    base = root / ref_format / object_format / case
     src, stock, cow = (base / name for name in ("source", "stock", "cow"))
     trace = base / "trace.json"
     extra_env = {"GIT_TRACE2_EVENT": str(trace)}
     prefix = (git,)
     tracked = "tree/tracked" if case == "add" else "tree/leaf"
-    run(git, "init", f"--object-format={object_format}", src)
+    init(src, ref_format, object_format)
 
     def source(*args: str | Path, ok: bool = True) -> bytes:
         return run(git, "-C", src, *args, ok=ok)
@@ -450,8 +455,9 @@ def check_hardening(object_format: str, case: str) -> None:
 
 
 os.umask(0o022)
-for fmt in ("sha1", "sha256"):
-    check_parity(fmt)
-    for case in ("mutate", "symlink", "fail", "filter", "restore") + (("add",) if macos else ()):
-        check_hardening(fmt, case)
-print("native CoW parity and hardening passed for SHA-1 and SHA-256")
+for refs in ("files", "reftable"):
+    for fmt in ("sha1", "sha256"):
+        check_parity(refs, fmt)
+        for case in ("mutate", "symlink", "fail", "filter", "restore") + (("add",) if macos else ()):
+            check_hardening(refs, fmt, case)
+print("native CoW parity and hardening passed for SHA-1 and SHA-256 with files and reftable refs")
