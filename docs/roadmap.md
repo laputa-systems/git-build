@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Active next work: Git 2.98.0 rebase and qualification under xgit lane J; see campaign below. The current 2.56.0 production release is unchanged until qualified replacement.
+Git 2.98.0 is rebased and qualified locally on all three targets; see the campaign below. Next: J4, land and release it with owner approval. The current 2.56.0 production release and every consumer pin are unchanged until then.
 
 C1–C3 delivered verified CoW worktrees. C4 remains waived, including the
 quiet-host APFS performance rerun. C5 requires archive and native
@@ -39,9 +39,17 @@ that kept distribution Git only for HTTPS can then move to this release.
 
 ## Campaign: Git 2.98.0 upgrade (xgit lane J)
 
-Owner direction 2026-12-23: rebase this distribution onto upstream Git v2.98.0, commit `dec13ab65fd1479d0d70a320aeac692fd289dcf2`, within the Tier 2 [xgit campaign](https://github.com/laputa-systems/xgit/blob/main/docs/git-build-upgrade.md). This is active planned work, not a completed source upgrade. The detailed J0–J4 contract is maintained in xgit; this repository owns the actual rebase and qualification.
+Owner direction 2026-12-23: rebase this distribution onto upstream Git v2.98.0, commit `dec13ab65fd1479d0d70a320aeac692fd289dcf2`, within the Tier 2 [xgit campaign](https://github.com/laputa-systems/xgit/blob/main/docs/git-build-upgrade.md). The source upgrade is done and unreleased. The detailed J0–J4 contract is maintained in xgit; this repository owns the actual rebase and qualification.
 
 Keep existing 2.56.0 archives as rollback/regression oracles. Verify the signed 2.98 release archive and its SHA256 and byte count before changing the source lock. Rebase all local patches, particularly verified CoW and Rust/C interfaces, native TLS CA/pin policy and relocatable prefix/help; remove only proven upstream-equivalent changes. Build with upstream Rust enabled and the current pinned toolchain unless owner approves a change. Run the existing runtime, native APFS/XFS CoW, TLS, HTTP backend, archive/relocation and three-target static PIE/hardening checks. Qualify separate upstream `WITH_BREAKING_CHANGES=YesPlease` build as Git 3.0 preview: SHA-256, reftable, main, explicit bare discovery, overrides and documented removals. Preserve 2.98 normal defaults in production. Test all hash/ref combinations. No new CI changes or performance optimization for xgit before its full correctness gate.
+
+J0–J3 results:
+
+- The archive's SHA-256 matches kernel.org's `sha256sums.asc`, and its files equal the pinned commit's tree plus the generated `configure` and `version` files. No OpenPGP verifier was available, so check `git-2.98.0.tar.sign` before release.
+- All patches are kept. Only the `unpack-trees.c` part of `worktree-cow.patch` needed rework.
+- `make verify` and `make verify-cow` pass on macOS arm64 (APFS) and on Linux arm64 and amd64 (reflink XFS on a virtual disk in disposable VMs). The CoW suite now runs with files and reftable refs.
+- The preview build (`make compile WITH_BREAKING_CHANGES=YesPlease`) passes the runtime and CoW suites on macOS arm64. It defaults to SHA-256, reftable and `main`, and configuration and command-line options override each. It refuses implicitly discovered bare repositories unless `safe.bareRepository=all`; `--git-dir` and `GIT_DIR` still work, so callers such as Niceforge must name bare paths explicitly.
+- The preview drops `whatchanged`, `pack-redundant`, `name-rev --stdin`, `.git/remotes`, `core.commentString=auto` and writing symlink refs.
 
 Publish/hand off qualified immutable archives using the existing release contract; do not advance consumers until qualified and approved. Feed exact tag/checksums and test evidence to xgit. On actual Git 3.0 release, repeat upgrade qualification before xgit's final correctness gate closes.
 
@@ -149,7 +157,7 @@ The target verifies the archive, extracts it, and runs runtime tests
 and native CoW parity on the extracted Git. The suite requires a C
 compiler and Python 3.9 or later. It probes native cloning independently,
 requires successful verified clones, and checks raw inventory and
-metadata for SHA-1 and SHA-256. The suite also covers injected clone
+metadata for SHA-1 and SHA-256 with files and reftable refs. The suite also covers injected clone
 failure, donor changes, required filters, physical extent sharing, and
 clone-then-restore races. When qualifying an upstream replacement, adapt the
 assertions to its native clone telemetry.
