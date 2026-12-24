@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+Active next work: Git 2.98.0 rebase and qualification under xgit lane J; see campaign below. The current 2.56.0 production release is unchanged until qualified replacement.
+
 C1–C3 delivered verified CoW worktrees. C4 remains waived, including the
 quiet-host APFS performance rerun. C5 requires archive and native
 filesystem qualification for every release and Git upgrade.
@@ -34,6 +36,14 @@ rustls-ffi and the `laputa-systems/graviola` provider, and replaces the
 "HTTPS must fail" check with `tests/https-remote.sh`. See
 [HTTPS transport](#https-transport). The next release carries it; consumers
 that kept distribution Git only for HTTPS can then move to this release.
+
+## Campaign: Git 2.98.0 upgrade (xgit lane J)
+
+Owner direction 2026-12-23: rebase this distribution onto upstream Git v2.98.0, commit `dec13ab65fd1479d0d70a320aeac692fd289dcf2`, within the Tier 2 [xgit campaign](https://github.com/laputa-systems/xgit/blob/main/docs/git-build-upgrade.md). This is active planned work, not a completed source upgrade. The detailed J0–J4 contract is maintained in xgit; this repository owns the actual rebase and qualification.
+
+Keep existing 2.56.0 archives as rollback/regression oracles. Verify the signed 2.98 release archive and its SHA256 and byte count before changing the source lock. Rebase all local patches, particularly verified CoW and Rust/C interfaces, native TLS CA/pin policy and relocatable prefix/help; remove only proven upstream-equivalent changes. Build with upstream Rust enabled and the current pinned toolchain unless owner approves a change. Run the existing runtime, native APFS/XFS CoW, TLS, HTTP backend, archive/relocation and three-target static PIE/hardening checks. Qualify separate upstream `WITH_BREAKING_CHANGES=YesPlease` build as Git 3.0 preview: SHA-256, reftable, main, explicit bare discovery, overrides and documented removals. Preserve 2.98 normal defaults in production. Test all hash/ref combinations. No new CI changes or performance optimization for xgit before its full correctness gate.
+
+Publish/hand off qualified immutable archives using the existing release contract; do not advance consumers until qualified and approved. Feed exact tag/checksums and test evidence to xgit. On actual Git 3.0 release, repeat upgrade qualification before xgit's final correctness gate closes.
 
 ## Sequence
 
