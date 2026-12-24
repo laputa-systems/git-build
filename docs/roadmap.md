@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Git 2.98.0 is rebased and qualified locally on all three targets; see the campaign below. Next: J4, land and release it with owner approval. The current 2.56.0 production release and every consumer pin are unchanged until then.
+Git 2.98.0 is rebased and qualified locally on all three targets; see the campaign below. Next: J4, release it with owner approval. The current 2.56.0 production release and every consumer pin are unchanged until then.
 
 C1–C3 delivered verified CoW worktrees. C4 remains waived, including the
 quiet-host APFS performance rerun. C5 requires archive and native
@@ -45,7 +45,7 @@ Keep existing 2.56.0 archives as rollback/regression oracles. Verify the signed 
 
 J0–J3 results:
 
-- The archive's SHA-256 matches kernel.org's `sha256sums.asc`, and its files equal the pinned commit's tree plus the generated `configure` and `version` files. No OpenPGP verifier was available, so check `git-2.98.0.tar.sign` before release.
+- The archive's SHA-256 matches kernel.org's `sha256sums.asc`, and its files equal the pinned commit's tree plus the generated `configure` and `version` files. `git-2.98.0.tar.sign` is a good signature on the uncompressed archive by Junio C Hamano's key 96E07AF25771955980DAD10020D04E5A713660A7, taken from the `junio-gpg-pub` tag in git/git.
 - All patches are kept. Only the `unpack-trees.c` part of `worktree-cow.patch` needed rework.
 - `make verify` and `make verify-cow` pass on macOS arm64 (APFS) and on Linux arm64 and amd64 (reflink XFS on a virtual disk in disposable VMs). The CoW suite now runs with files and reftable refs.
 - The preview build (`make compile WITH_BREAKING_CHANGES=YesPlease`) passes the runtime and CoW suites on macOS arm64. It defaults to SHA-256, reftable and `main`, and configuration and command-line options override each. It refuses implicitly discovered bare repositories unless `safe.bareRepository=all`; `--git-dir` and `GIT_DIR` still work, so callers such as Niceforge must name bare paths explicitly.
