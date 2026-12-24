@@ -46,9 +46,9 @@ def cgi(
 
 
 run_git("init", "--bare", "--template=", "--initial-branch=main", repo)
-tree = run_git("-C", repo, "mktree").strip()
-commit = run_git("-C", repo, "commit-tree", tree, "-m", "Smart HTTP fixture").strip()
-run_git("-C", repo, "update-ref", "refs/heads/main", commit)
+tree = run_git("--git-dir", repo, "mktree").strip()
+commit = run_git("--git-dir", repo, "commit-tree", tree, "-m", "Smart HTTP fixture").strip()
+run_git("--git-dir", repo, "update-ref", "refs/heads/main", commit)
 
 advertisement = cgi(
     "GET", "info/refs", "service=git-upload-pack",
@@ -66,6 +66,6 @@ result = cgi(
 nak = b"0008NAK\n"
 assert result.startswith(nak + b"PACK"), result[:64]
 run_git("init", "--bare", "--template=", "--initial-branch=main", client)
-run_git("-C", client, "index-pack", "--strict", "--stdin", input=result[len(nak):])
-run_git("-C", client, "cat-file", "-e", commit + b"^{commit}")
+run_git("--git-dir", client, "index-pack", "--strict", "--stdin", input=result[len(nak):])
+run_git("--git-dir", client, "cat-file", "-e", commit + b"^{commit}")
 print("smart HTTP CGI advertised refs/heads/main and returned the requested commit")
